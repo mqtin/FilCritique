@@ -1,12 +1,30 @@
 {% extends "base.html" %}
 {% from "macros.html" import marker, kind_label %}
-{% block title %}Curate · FilCritique{% endblock %}
+{% block title %}Curate · Fil Critique{% endblock %}
 {% block main %}
 <section>
   <h1>Curate</h1>
-  <div class="row">
-    <form method="post" action="/admin/fetch"><button class="btn" type="submit">Fetch all sources now</button></form>
-    <form method="post" action="/admin/relink"><button class="small-btn tall" type="submit">Link everything again</button></form>
+  <div class="actions">
+    <div class="action">
+      <form method="post" action="/admin/fetch"><button class="btn" type="submit">Fetch all sources now</button></form>
+      <p class="note">Reads the latest items of each source (what its feed holds, e.g. 15 videos) and links the new ones.
+        A few seconds to a minute. Nothing already linked changes.</p>
+    </div>
+    <details class="action confirm">
+      <summary class="small-btn tall">Link everything again…</summary>
+      <div class="warning">
+        <p><strong>This redoes the automatic links of all {{ total }} critiques.</strong></p>
+        <ul>
+          <li>Automatic links can appear or disappear, if rules in <code>sources.toml</code> changed.
+            Your own choices (links you made, links you removed, items ignored) are kept.</li>
+          <li>Wikidata is asked about every claim it has not answered before. That can take several minutes,
+            during which this page keeps loading: leave it open.</li>
+          <li>Usually not needed: new items are linked as they come.
+            Run it after changing rules (or use <code>python -m filcritique.tools relink</code>).</li>
+        </ul>
+        <form method="post" action="/admin/relink"><button class="btn danger" type="submit">Yes, link everything again</button></form>
+      </div>
+    </details>
   </div>
   {% if result %}
   <ul class="results">
@@ -22,17 +40,25 @@
 </section>
 
 <section>
-  <h2>Waiting for a film or a director</h2>
+  {% set q = "&queue=partly" if partly else "" %}
   <p class="filters">
-    <a href="/admin"{% if not source %} class="current"{% endif %}>All</a>
+    <a href="/admin{% if source %}?source={{ source|urlencode }}{% endif %}"{% if not partly %} class="current"{% endif %}>No link yet</a>
+    <a href="/admin?queue=partly{% if source %}&source={{ source|urlencode }}{% endif %}"{% if partly %} class="current"{% endif %}>Partly linked</a>
+  </p>
+  <h2>{% if partly %}Names more films or directors than it is linked to{% else %}Waiting for a film or a director{% endif %}</h2>
+  <p class="filters">
+    <a href="/admin?{{ q[1:] }}"{% if not source %} class="current"{% endif %}>All</a>
     {% for s in sources %}{% set c = counts.get(s.name, {"count": 0, "linked": 0}) %}
-    <a href="/admin?source={{ s.name|urlencode }}"{% if source == s.name %} class="current"{% endif %}>{{ s.name }} ({{ c.count - c.linked }})</a>
+    <a href="/admin?source={{ s.name|urlencode }}{{ q }}"{% if source == s.name %} class="current"{% endif %}>{{ s.name }}
+      ({{ partly_counts.get(s.name, 0) if partly else c.count - c.linked }})</a>
     {% endfor %}
   </p>
-  <p class="lead">What each item's metadata names, and what Wikidata offered. Link it to a film (Letterboxd address,
-    slug or Wikidata id) or to a director (Wikidata id or name); several: separate with commas.</p>
+  <p class="lead">{% if partly %}An episode about several films where only some were found. Add the missing ones, or
+    say its links are complete.{% else %}What each item's metadata names, and what Wikidata offered.{% endif %}
+    Tick every candidate that is right, and/or type films (Letterboxd address, slug or Wikidata id) or directors
+    (Wikidata id or name), separated by commas; then Link.</p>
   <div class="stack">
-    {% for c, claims in queue %}
+    {% for c, claims, films, people in queue %}
     <article class="card queue">
       <div class="queue-head">
         {{ marker(c.kind) }}
@@ -42,35 +68,46 @@
           {% if c.summary %}<p class="summary">{{ c.summary[:280] }}{% if c.summary|length > 280 %}…{% endif %}</p>{% endif %}
         </div>
       </div>
-      {% if claims %}
-      <ul class="claims">
-        {% for claim, candidates in claims %}
-        <li>The metadata names {{ claim }}{% if not candidates %}: not on Wikidata{% endif %}
-          {% for qid, label in candidates %}
-          <form class="inline" method="post" action="/admin/link">
-            <input type="hidden" name="url" value="{{ c.url }}">
-            <input type="hidden" name="about" value="{{ claim.about.value }}">
-            <input type="hidden" name="ref" value="{{ qid }}">
-            <button class="small-btn" type="submit">{{ label }}</button>
-          </form>
+      {% if films or people %}
+      <p class="summary">Linked to:
+        {% for f in films %}<a href="/film/{{ f.id }}">{{ f.display_title }}</a>{% if f.year %} ({{ f.year }}){% endif %}{% if not loop.last or people %}, {% endif %}{% endfor %}
+        {% for p in people %}the director <a href="/director/{{ p.qid }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+      {% endif %}
+      <form method="post" action="/admin/link">
+        <input type="hidden" name="url" value="{{ c.url }}">
+        {% if claims %}
+        <ul class="claims">
+          {% for claim, candidates in claims %}
+          <li>The metadata names {{ claim }}{% if not candidates %}: not on Wikidata{% endif %}
+            {% for qid, label in candidates %}
+            <label class="pick"><input type="checkbox" name="pick" value="{{ claim.about.value }}:{{ qid }}"> {{ label }}</label>
+            {% endfor %}
+          </li>
           {% endfor %}
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}<p class="summary">No rule matched its metadata.</p>{% endif %}
-      <form class="row" method="post" action="/admin/link">
-        <input type="hidden" name="url" value="{{ c.url }}">
-        <select name="about" aria-label="Link to"><option value="film">Film</option><option value="director">Director</option></select>
-        <input name="ref" placeholder="letterboxd.com/film/…, Q-id or name" aria-label="Film or director for {{ c.title }}" required>
-        <button class="small-btn" type="submit">Link</button>
+        </ul>
+        {% else %}<p class="summary">No rule matched its metadata.</p>{% endif %}
+        <div class="row">
+          <select name="about" aria-label="What you type is"><option value="film">Film(s)</option><option value="director">Director(s)</option></select>
+          <input name="ref" placeholder="letterboxd.com/film/…, Q-id or name; several: commas" aria-label="Films or directors for {{ c.title }}">
+          <button class="small-btn" type="submit">Link</button>
+        </div>
       </form>
-      <form class="inline" method="post" action="/admin/ignore">
-        <input type="hidden" name="url" value="{{ c.url }}">
-        <button class="small-btn" type="submit">Ignore, not a critique</button>
-      </form>
+      <div class="row">
+        {% if partly %}
+        <form class="inline" method="post" action="/admin/complete">
+          <input type="hidden" name="url" value="{{ c.url }}">
+          <button class="small-btn" type="submit">Links are complete</button>
+        </form>
+        {% endif %}
+        <form class="inline" method="post" action="/admin/ignore">
+          <input type="hidden" name="url" value="{{ c.url }}">
+          <button class="small-btn" type="submit">Ignore, not a critique</button>
+        </form>
+      </div>
     </article>
     {% else %}
-    <p class="empty">Everything is linked.</p>
+    <p class="empty">{% if partly %}Nothing partly linked.{% else %}Everything is linked.{% endif %}</p>
     {% endfor %}
   </div>
 </section>

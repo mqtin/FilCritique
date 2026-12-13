@@ -119,3 +119,17 @@ code { font-size: .9em; background: var(--white); border: 2px solid var(--ink); 
 .filters a.current { background: var(--ochre); padding: 0 6px; text-decoration: none; border: 2px solid var(--ink); }
 .small-btn.tall { padding: 9px 16px; font-size: 15px; }
 .queue select { border: 2px solid var(--ink); }
+
+/* curation: several candidates at once, actions with their consequences */
+.pick { display: inline-flex; align-items: center; gap: 6px; margin: 4px 6px 0 0; padding: 4px 10px; font-size: 14px;
+  font-weight: 800; background: var(--white); border: 2px solid var(--ink); cursor: pointer; }
+.pick:has(input:checked) { background: var(--ochre); }
+.pick input { accent-color: var(--ink); margin: 0; }
+.actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; align-items: start; margin-bottom: 12px; }
+.action .note { margin: 8px 0 0; max-width: 46ch; }
+.confirm summary { display: inline-block; list-style: none; cursor: pointer; }
+.confirm summary::-webkit-details-marker { display: none; }
+.warning { margin-top: 12px; padding: 14px 18px; background: var(--white); border: 3px solid var(--red); box-shadow: 6px 6px 0 var(--ink); }
+.warning p { margin: 0 0 8px; }
+.warning ul { margin: 0 0 14px; padding-left: 20px; font-size: 15px; display: grid; gap: 6px; }
+.btn.danger { background: var(--red); }

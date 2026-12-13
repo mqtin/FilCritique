@@ -99,12 +99,15 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
     def page(request: Request, name: str, status: int = 200, **context: object) -> HTMLResponse:
         return templates.TemplateResponse(request, name, context, status_code=status)
 
-    def admin_page(request: Request, store: Store, source: str | None = None,
+    def admin_page(request: Request, store: Store, source: str | None = None, partly: bool = False,
                    result: service.RefreshResult | None = None) -> HTMLResponse:
-        queue = [(c, [(claim, store.claim_candidates(claim)) for claim in claims])
-                 for c, claims in store.unlinked(60, source or None)]
+        items = (store.partly_linked if partly else store.unlinked)(60, source or None)
+        queue = [(c, [(claim, store.claim_candidates(claim)) for claim in claims],
+                  store.films_of(c.url), store.people_of(c.url)) for c, claims in items]
         return page(request, "admin.html", queue=queue, sources=load_sources(), source=source or "",
-                    counts=store.source_counts(), result=result)
+                    partly=partly, counts=store.source_counts(), partly_counts=store.count_partly_linked(),
+                    total=store.conn.execute("SELECT COUNT(*) FROM critiques WHERE ignored = ''").fetchone()[0],
+                    result=result)
 
     def back(request: Request, fallback: str = "/admin") -> RedirectResponse:
         referer = urlparse(request.headers.get("referer", ""))
@@ -164,8 +167,9 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
     # curation (admin only)
 
     @app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(need_admin)])
-    def admin_home(request: Request, source: str = "", store: Store = Depends(get_store)) -> HTMLResponse:
-        return admin_page(request, store, source)
+    def admin_home(request: Request, source: str = "", queue: str = "",
+                   store: Store = Depends(get_store)) -> HTMLResponse:
+        return admin_page(request, store, source, partly=queue == "partly")
 
     @app.post("/admin/fetch", response_class=HTMLResponse, dependencies=[Depends(need_admin)])
     def admin_fetch(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
@@ -189,10 +193,16 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         store.commit()
 
     @app.post("/admin/link", dependencies=[Depends(need_admin)])
-    def admin_link(request: Request, url: str = Form(...), about: str = Form("film"), ref: str = Form(...),
-                   store: Store = Depends(get_store)) -> RedirectResponse:
-        for one in filter(None, (r.strip() for r in ref.split(","))):
-            _link(store, url, about, one, "manual")
+    def admin_link(request: Request, url: str = Form(...), about: str = Form("film"), ref: str = Form(""),
+                   pick: list[str] = Form([]), store: Store = Depends(get_store)) -> RedirectResponse:
+        """Link to every ticked candidate ("film:Q123", "director:Q5") and every reference typed
+        (comma-separated): one episode about three films gets its three links in one go."""
+        picked = [tuple(p.split(":", 1)) for p in pick if ":" in p]
+        typed = [(about, r.strip()) for r in ref.split(",") if r.strip()]
+        if not picked and not typed:
+            raise HTTPException(400, "Tick a candidate or type a film or a director.")
+        for kind, one in picked + typed:
+            _link(store, url, kind, one, "manual")
         return back(request)
 
     @app.post("/admin/unlink", dependencies=[Depends(need_admin)])
@@ -202,6 +212,12 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
             store.link_person(url, ref, "rejected")
         else:
             store.link_film(url, ref, "rejected")
+        store.commit()
+        return back(request)
+
+    @app.post("/admin/complete", dependencies=[Depends(need_admin)])
+    def admin_complete(request: Request, url: str = Form(...), store: Store = Depends(get_store)) -> RedirectResponse:
+        store.mark_complete(url)
         store.commit()
         return back(request)
 

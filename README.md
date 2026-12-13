@@ -1,4 +1,4 @@
-# FilCritique
+# Fil Critique
 
 A website that collects film critiques (articles, podcast episodes, videos) from the
 critics you like and links each one to what it is about: **a film**, or **a director**

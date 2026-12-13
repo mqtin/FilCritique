@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 
 from fakewikidata import fake
 from filcritique import http, service
+from filcritique.db import Store
+from filcritique.models import About, Claim
 from filcritique.web import create_app
 
 FIX = Path(__file__).parent / "fixtures"
@@ -151,3 +153,33 @@ def test_pages_render_and_send_csp(client: TestClient) -> None:
     for path in ("/", "/sources", "/admin", "/admin?source=Pod", "/healthz", "/static/style.css"):
         assert client.get(path).status_code == 200, path
     assert "default-src 'none'" in client.get("/").headers["content-security-policy"]
+
+
+def test_several_candidates_and_typed_films_in_one_go(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    r = client.post("/admin/link", data={"url": "https://pod.example.com/119", "pick": ["film:Q103", "director:Q2"],
+                                         "about": "film", "ref": "burning-2018, Q102"})
+    assert r.status_code == 200
+    for path in ("/film/Q103", "/film/Q100", "/film/Q102", "/director/Q2"):
+        assert "Ep. 119 - Her" in client.get(path).text, path
+    assert client.post("/admin/link", data={"url": "https://pod.example.com/119"}).status_code == 400
+
+
+def test_partly_linked_queue(client: TestClient, tmp_path: Path) -> None:
+    client.post("/admin/fetch")
+    # the metadata names two films; only one gets linked
+    client.post("/admin/add", data={"url": "https://site/two", "source": "Site", "kind": "text", "title": "Two films",
+                                    "film": "Q100"})
+    store = Store(tmp_path / "t.db")
+    store.set_claims("https://site/two", [Claim(About.FILM, "Burning"), Claim(About.FILM, "Her")])
+    store.commit()
+    store.close()
+    page = client.get("/admin?queue=partly").text
+    assert "Two films" in page and "Links are complete" in page
+    client.post("/admin/complete", data={"url": "https://site/two"})
+    assert "Two films" not in client.get("/admin?queue=partly").text
+
+
+def test_relink_asks_for_confirmation_first(client: TestClient) -> None:
+    page = client.get("/admin").text
+    assert "<details" in page and "Yes, link everything again" in page and "Your own choices" in page

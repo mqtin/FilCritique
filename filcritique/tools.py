@@ -5,8 +5,8 @@
               Wikidata makes of it, without saving anything: to write or fix a source's rules
     backfill  store a source's whole archive (WordPress archive, every YouTube video)
     fetch     what the site does every 6 hours: read every source, link what is new
-    relink    extract and look up again every critique (after changing rules); --fresh also
-              forgets what Wikidata answered before
+    relink    extract and look up again every critique (after changing rules); --retry-missing
+              asks Wikidata again about what it could not place, --fresh about everything
     stats     per source: critiques, linked, waiting; the claims Wikidata could not place
 
 All commands read sources.toml and data/filcritique.db unless told otherwise
@@ -238,8 +238,8 @@ def cmd_fetch(args: argparse.Namespace) -> int:
 def cmd_relink(args: argparse.Namespace) -> int:
     store = Store(args.db)
     try:
-        if args.fresh:
-            store.clear_claim_cache()
+        if args.fresh or args.retry_missing:
+            store.clear_claim_cache(unfound_only=not args.fresh)
         critiques = store.critiques(source=_source(args, args.source).name if args.source else None)
         report = linker.link(store, _sources(args), critiques)
     finally:
@@ -305,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("relink", help="extract and look up every critique again")
     p.add_argument("--source", help="only this source")
-    p.add_argument("--fresh", action="store_true", help="forget Wikidata's earlier answers")
+    p.add_argument("--fresh", action="store_true", help="forget all of Wikidata's earlier answers (slow)")
+    p.add_argument("--retry-missing", action="store_true",
+                   help="ask Wikidata again about the claims it could not place (after improving the lookup)")
     p.set_defaults(run=cmd_relink)
 
     p = sub.add_parser("stats", help="how well each source is linked")

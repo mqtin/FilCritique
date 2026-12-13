@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS critiques (
     categories TEXT NOT NULL DEFAULT '[]',
     claims TEXT NOT NULL DEFAULT '[]',     -- what the metadata says it is about
     processed INTEGER NOT NULL DEFAULT 0,  -- claims extracted and looked up
-    ignored TEXT NOT NULL DEFAULT ''       -- why it is not a critique ('' = it is one)
+    ignored TEXT NOT NULL DEFAULT '',      -- why it is not a critique ('' = it is one)
+    complete INTEGER NOT NULL DEFAULT 0    -- a person said its links are all there
 );
 CREATE TABLE IF NOT EXISTS film_links (
     critique_url TEXT NOT NULL REFERENCES critiques(url) ON DELETE CASCADE,
@@ -119,6 +120,9 @@ class Store:
                 self.conn.execute(f'DROP TABLE "{table}"')
             self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        columns = {r[1] for r in self.conn.execute("PRAGMA table_info(critiques)")}
+        if "complete" not in columns:  # added after version 2: keep the data
+            self.conn.execute("ALTER TABLE critiques ADD COLUMN complete INTEGER NOT NULL DEFAULT 0")
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
         self.conn.commit()
 
@@ -267,6 +271,30 @@ class Store:
                 ORDER BY c.published DESC LIMIT ?""", (limit,))
         return [(c, self.films_of(c.url), self.people_of(c.url)) for c in map(self._critique, rows)]
 
+    def mark_complete(self, url: str) -> None:
+        self.conn.execute("UPDATE critiques SET complete = 1 WHERE url = ?", (url,))
+
+    def partly_linked(self, limit: int = 50, source: str | None = None) -> list[tuple[Critique, list[Claim]]]:
+        """Critiques with some links, but fewer than the films and directors their metadata names
+        (an episode about three films, one found): the second curation queue."""
+        rows = self.conn.execute(
+            f"""SELECT c.*,
+                  (SELECT COUNT(*) FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) +
+                  (SELECT COUNT(*) FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) n
+                FROM critiques c WHERE c.ignored = '' AND c.complete = 0 AND (? IS NULL OR c.source = ?)
+                  AND n > 0 AND n < json_array_length(c.claims)
+                ORDER BY c.published DESC LIMIT ?""", (source, source, limit))
+        return [(self._critique(r), claims_from_json(r["claims"])) for r in rows]
+
+    def count_partly_linked(self) -> dict[str, int]:
+        rows = self.conn.execute(
+            f"""SELECT source, COUNT(*) FROM (SELECT c.source, c.claims,
+                  (SELECT COUNT(*) FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) +
+                  (SELECT COUNT(*) FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) n
+                FROM critiques c WHERE c.ignored = '' AND c.complete = 0)
+                WHERE n > 0 AND n < json_array_length(claims) GROUP BY source""")
+        return {r[0]: r[1] for r in rows}
+
     def unlinked(self, limit: int = 50, source: str | None = None) -> list[tuple[Critique, list[Claim]]]:
         """Critiques with neither a film nor a director: the curation queue."""
         rows = self.conn.execute(
@@ -354,5 +382,8 @@ class Store:
         row = self.conn.execute("SELECT candidates FROM claim_cache WHERE key = ?", (claim_key(claim),)).fetchone()
         return [tuple(c) for c in json.loads(row["candidates"])] if row else []  # type: ignore[misc]
 
-    def clear_claim_cache(self) -> None:
-        self.conn.execute("DELETE FROM claim_cache")
+    def clear_claim_cache(self, unfound_only: bool = False) -> None:
+        """Forget Wikidata's answers: all of them, or only the "not found" ones (to try again
+        after improving the lookup, without asking Wikidata again what it already placed)."""
+        self.conn.execute("DELETE FROM claim_cache" +
+                          (" WHERE film_id = '' AND person_qid = ''" if unfound_only else ""))
