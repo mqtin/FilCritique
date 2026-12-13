@@ -301,3 +301,24 @@ def test_posters_from_letterboxd_film_pages() -> None:
     burning = store.film("Q100")
     assert burning is not None and burning.poster == "https://a.ltrbxd.com/resized/burning.jpg?v=1&x=2"
     assert store.posters_wanted() == []  # the page without a poster is not asked again this month
+
+
+def test_wikidata_error_keeps_the_answers_already_received(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(linker, "CHUNK", 1)
+    store = Store(":memory:")
+    source = Source("RV", Kind.TEXT, "https://rv", rules=(Rule("title", r"^(?P<film>[^:]+?)\s*:"),))
+    for i, title in enumerate(["Burning : a", "Her : b"]):
+        store.add_critique(Critique(f"https://rv/{i}", "RV", Kind.TEXT, title, "2019-01-01"))
+    wikidata_ = fake()
+    calls = 0
+
+    def flaky(q: str) -> list[dict[str, str]]:
+        nonlocal calls
+        calls += 1
+        if "Her" in q:
+            raise wikidata.WikidataError("timed out")
+        return wikidata_(q)
+    report = linker.link(store, [source], store.critiques(), flaky)
+    assert report.error == "timed out"
+    cached = store.cached_claim(Claim(About.FILM, "Burning", published=2019))
+    assert cached is not None and cached["film_id"] == "Q100"  # the first chunk's answer stays

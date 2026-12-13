@@ -61,8 +61,12 @@ def sparql(query: str) -> list[dict[str, str]]:
                 r = requests.post(ENDPOINT, data={"query": query, "format": "json"},
                                   headers={"User-Agent": user_agent(), "Accept": "application/sparql-results+json"},
                                   timeout=60)
-            except requests.RequestException as e:
-                raise WikidataError(str(e)) from e
+            except requests.RequestException as e:  # a timeout: a heavy moment, like a 502
+                if attempt == 3:
+                    raise WikidataError(str(e)) from e
+                log.warning("Wikidata did not answer (%s), waiting %d s", type(e).__name__, 10 * 2 ** attempt)
+                time.sleep(10 * 2 ** attempt)
+                continue
             if r.status_code in (429, 500, 502, 503, 504):
                 delay = float(r.headers.get("Retry-After", "") or 5 * 2 ** attempt)
                 log.warning("Wikidata answered %s, waiting %.0f s", r.status_code, delay)

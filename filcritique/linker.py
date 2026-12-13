@@ -52,6 +52,9 @@ def source_for(critique: Critique, sources: dict[str, Source]) -> Source:
     return sources.get(critique.source) or Source(critique.source, critique.kind, "")
 
 
+CHUNK = 100  # claims resolved, then saved, at a time
+
+
 def link(store: Store, sources: Iterable[Source], critiques: Iterable[Critique],
          query: Query = wikidata.sparql) -> LinkReport:
     by_name = {s.name: s for s in sources}
@@ -68,15 +71,15 @@ def link(store: Store, sources: Iterable[Source], critiques: Iterable[Critique],
         pending.append((critique, extract.claims(critique, source)))
 
     todo = list({resolve_key(c): c for _, cl in pending for c in cl if store.cached_claim(c) is None}.values())
-    report.looked_up = len(todo)
-    if todo:
+    for start in range(0, len(todo), CHUNK):  # answers are kept chunk by chunk: an error loses one chunk
         try:
-            results = resolve.resolve(todo, query)
+            results = resolve.resolve(todo[start:start + CHUNK], query)
         except wikidata.WikidataError as e:  # leave them unprocessed: the next refresh tries again
             log.warning("Wikidata: %s", e)
             report.error = str(e)
             store.commit()
             return report
+        report.looked_up += len(results)
         for r in results:
             if r.film:
                 store.upsert_film(film_from_record(r.film), keep_title=True)
@@ -86,6 +89,7 @@ def link(store: Store, sources: Iterable[Source], critiques: Iterable[Critique],
                 store.cache_claim(r.claim, person_qid=r.person.qid)
             else:
                 store.cache_claim(r.claim, candidates=[_describe(c) for c in r.candidates[:6]])
+        store.commit()
 
     for critique, claims in pending:
         store.drop_auto_links(critique.url)

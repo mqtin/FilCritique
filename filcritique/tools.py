@@ -163,7 +163,8 @@ def cmd_try(args: argparse.Namespace) -> int:
 
 # backfill
 
-YOUTUBE_PAUSE = 1.0  # seconds between two videos' details: one channel, read slowly
+YOUTUBE_PAUSE = 2.0  # seconds between two videos' details: YouTube refused us after ~500 at 1 s
+MAX_FAILURES = 10  # refusals in a row: YouTube is limiting us, stop
 
 
 def youtube_videos(source: Source, details: bool, known: set[str] = frozenset(),  # type: ignore[assignment]
@@ -189,6 +190,7 @@ def youtube_videos(source: Source, details: bool, known: set[str] = frozenset(),
     todo = [e for e in entries if f"https://www.youtube.com/watch?v={e['id']}" not in known]
     print(f"  {len(entries)} videos, {len(entries) - len(todo)} already detailed, {len(todo)} to read", file=sys.stderr)
     done: list[Critique] = []
+    failures = 0
     with yt_dlp.YoutubeDL(options) as ydl:
         for i, e in enumerate(todo, 1):
             link = f"https://www.youtube.com/watch?v={e['id']}"
@@ -196,7 +198,13 @@ def youtube_videos(source: Source, details: bool, known: set[str] = frozenset(),
                 info = ydl.extract_info(link, download=False, process=False)
             except Exception as err:  # one bad video should not stop the rest
                 print(f"  {link}: {err}", file=sys.stderr)
+                failures += 1
+                if failures >= MAX_FAILURES:  # a row of refusals: YouTube is limiting us
+                    print(f"  YouTube refused {failures} videos in a row: stopping. Run the same command again "
+                          "in an hour or two; it goes on where it stopped.", file=sys.stderr)
+                    break
                 continue
+            failures = 0
             d = info.get("upload_date") or ""
             description = info.get("description") or ""
             done.append(Critique(link, source.name, source.kind, info.get("title") or e.get("title") or "",
@@ -336,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("backfill", help="store a source's whole archive, then link it")
     p.add_argument("source")
     p.add_argument("--details", action="store_true", help="YouTube: also each video's date and description, with its chapters (one request "
-                        "per video: about 2 s each; can be stopped and run again, it goes on where it was)")
+                        "per video: about 3 s each; can be stopped and run again, it goes on where it was)")
     p.set_defaults(run=cmd_backfill)
 
     sub.add_parser("fetch", help="read every source, link what is new").set_defaults(run=cmd_fetch)
