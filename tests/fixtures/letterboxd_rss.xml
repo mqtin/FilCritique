@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:letterboxd="https://letterboxd.com" xmlns:tmdb="https://themoviedb.org">
+  <channel>
+    <title>Letterboxd - Someone</title>
+    <item> <title>Dune, 2021 - ★★★★½</title> <link>https://letterboxd.com/someone/film/dune-2021/3/</link> <letterboxd:watchedDate>2026-12-12</letterboxd:watchedDate> <letterboxd:rewatch>Yes</letterboxd:rewatch> <letterboxd:filmTitle>Dune</letterboxd:filmTitle> <letterboxd:filmYear>2021</letterboxd:filmYear> <letterboxd:memberRating>4.5</letterboxd:memberRating> <letterboxd:memberLike>Yes</letterboxd:memberLike> <tmdb:movieId>438631</tmdb:movieId> </item>
+    <item> <title>Secrets &amp; Lies, 1996</title> <link>https://letterboxd.com/someone/film/secrets-lies/</link> <letterboxd:watchedDate>2026-12-08</letterboxd:watchedDate> <letterboxd:rewatch>No</letterboxd:rewatch> <letterboxd:filmTitle>Secrets &amp; Lies</letterboxd:filmTitle> <letterboxd:filmYear>1996</letterboxd:filmYear> <letterboxd:memberLike>No</letterboxd:memberLike> <tmdb:movieId>11159</tmdb:movieId> </item>
+    <item> <title>A list: Best of 2026</title> <link>https://letterboxd.com/someone/list/best-of-2026/</link> </item>
+  </channel>
+</rss>

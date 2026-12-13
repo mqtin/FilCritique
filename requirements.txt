@@ -1,0 +1,6 @@
+requests>=2.31
+
+# development
+pytest>=8.0
+mypy>=1.10
+types-requests

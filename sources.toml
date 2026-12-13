@@ -1,0 +1,12 @@
+# The critics FilCritique reads. One [[source]] table each:
+#   name  how the source is shown (unique)
+#   kind  text, podcast or video
+#   feed  an RSS or Atom feed URL:
+#         - blog / magazine: its RSS feed (often /feed/ or /rss)
+#         - podcast: the podcast's RSS feed (Apple Podcasts pages link to it)
+#         - YouTube channel: https://www.youtube.com/feeds/videos.xml?channel_id=UC...
+#
+# [[source]]
+# name = "My favourite critic"
+# kind = "video"
+# feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCxxxxxxxxxxxxxxxxxxxxxx"
