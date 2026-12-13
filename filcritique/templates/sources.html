@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "macros.html" import marker, kind_label %}
+{% block title %}Sources · FilCritique{% endblock %}
+{% block main %}
+<section>
+  <h1>Sources</h1>
+  <p class="lead">The critics FilCritique reads. New items are picked up every few hours.</p>
+  {% if sources %}
+  <div class="stack">
+    {% for s in sources %}
+    {% set n, latest = counts.get(s.name, (0, "")) %}
+    <article class="card source">
+      {{ marker(s.kind, 26) }}
+      <div>
+        <h3>{{ s.name }}</h3>
+        <p class="meta">{{ kind_label(s.kind) }} · {{ n }} critique{{ "s" if n != 1 }}{% if latest %} · latest {{ latest }}{% endif %}</p>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">No source yet. Add some to <code>sources.toml</code>.</p>
+  {% endif %}
+</section>
+{% endblock %}

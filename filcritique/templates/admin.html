@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "macros.html" import marker, kind_label %}
+{% block title %}Curate · FilCritique{% endblock %}
+{% block main %}
+<section>
+  <h1>Curate</h1>
+  <form method="post" action="/admin/fetch">
+    <button class="btn" type="submit">Fetch all sources now</button>
+  </form>
+  {% if results %}
+  <ul class="results">
+    {% for r in results %}
+    <li>{{ r.source }}: {% if r.error %}<span class="error">{{ r.error }}</span>{% else %}{{ r.items }} items, {{ r.new }} new{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Waiting for a film <span class="count">{{ queue|length }}</span></h2>
+  <p class="lead">Critiques the title matcher could not place. Give the film as a Letterboxd link or slug (several: separate with commas).</p>
+  <div class="stack">
+    {% for c in queue %}
+    <article class="card queue">
+      <div class="queue-head">
+        {{ marker(c.kind) }}
+        <div>
+          <a class="critique-title" href="{{ c.url }}" rel="noopener" target="_blank">{{ c.title }}</a>
+          <div class="meta">{{ kind_label(c.kind) }} · {{ c.source }}{% if c.published %} · {{ c.published }}{% endif %}</div>
+          {% if c.summary %}<p class="summary">{{ c.summary[:280] }}{% if c.summary|length > 280 %}…{% endif %}</p>{% endif %}
+        </div>
+      </div>
+      <form class="row" method="post" action="/admin/link">
+        <input type="hidden" name="url" value="{{ c.url }}">
+        <input name="film" placeholder="letterboxd.com/film/… or slug" aria-label="Film for {{ c.title }}" required>
+        <button class="small-btn" type="submit">Link</button>
+      </form>
+      <form class="inline" method="post" action="/admin/ignore">
+        <input type="hidden" name="url" value="{{ c.url }}">
+        <button class="small-btn" type="submit">Ignore, not a critique</button>
+      </form>
+    </article>
+    {% else %}
+    <p class="empty">Every critique has its film.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section>
+  <h2>Add a critique by hand</h2>
+  <p class="lead">For an article or episode that is not in a feed (feeds only carry the latest items).</p>
+  <form class="card panel" method="post" action="/admin/add">
+    <label>Address <input name="url" type="url" required></label>
+    <label>Title <input name="title"></label>
+    <label>Source <input name="source" list="source-names" required></label>
+    <datalist id="source-names">{% for s in sources %}<option value="{{ s.name }}">{% endfor %}</datalist>
+    <label>Kind
+      <select name="kind">{% for k in Kind %}<option value="{{ k.value }}">{{ kind_label(k) }}</option>{% endfor %}</select>
+    </label>
+    <label>Date <input name="date" type="date"></label>
+    <label>Film(s) <input name="film" placeholder="letterboxd.com/film/… , …"></label>
+    <button class="btn" type="submit">Add</button>
+  </form>
+</section>
+{% endblock %}

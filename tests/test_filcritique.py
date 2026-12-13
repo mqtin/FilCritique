@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from filcritique import cli, feeds, http, letterboxd
+from filcritique import feeds, letterboxd
 from filcritique.db import Store
 from filcritique.matching import match
 from filcritique.models import Critique, Film, Kind, Source
@@ -24,7 +24,7 @@ def test_rss_gives_diary_entries_and_skips_lists() -> None:
     entries = letterboxd.parse_rss(fixture("letterboxd_rss.xml"))
     assert [e.film.slug for e in entries] == ["dune-2021", "secrets-lies"]
     dune = entries[0]
-    assert dune.film == Film("dune-2021", "Dune", 2021, 438631)
+    assert dune.film == Film("dune-2021", "Dune", 2021, 438631, "https://a.ltrbxd.com/dune.jpg")
     assert (dune.watched, dune.rating, dune.liked, dune.rewatch) == ("2026-12-12", 4.5, True, True)
     assert entries[1].film.title == "Secrets & Lies" and entries[1].rating is None
 
@@ -69,7 +69,7 @@ def test_load_sources(tmp_path: Path) -> None:
 
 
 def test_example_sources_file_parses() -> None:
-    assert feeds.load_sources(cli.DEFAULT_SOURCES) == []
+    feeds.load_sources(Path(__file__).parent.parent / "sources.toml")
 
 
 # matching
@@ -84,8 +84,15 @@ def crit(title: str, summary: str = "") -> Critique:
     ("Amélie, twenty years on", Film("amelie", "Amelie", 2001), "auto"),
     ("Godfather Part II is better", Film("the-godfather-part-ii", "The Godfather Part II", 1974), "auto"),
     ("Burningham's new novel", Film("burning-2018", "Burning", 2018), None),
-    ("Her", Film("her", "Her", 2013), None),  # short title: needs the year
+    ("Her", Film("her", "Her", 2013), "auto"),
+    ("Ep. 119 - Her", Film("her", "Her", 2013), "auto"),
     ("Her (2013)", Film("her", "Her", 2013), "auto"),
+    ("Why we love her", Film("her", "Her", 2013), None),  # one word inside a sentence
+    ("The FECK Awards Will Return in 2027", Film("the-return", "The Return", 2003), None),
+    ("Dune review", Film("dune-2021", "Dune", 2021), "auto"),
+    ("Why “Dune” works", Film("dune-2021", "Dune", 2021), "auto"),
+    ("Up next: our picks", Film("up", "Up", 2009), None),
+    ("Spider-Man: No Way Home review", Film("spider-man-no-way-home", "Spider-Man: No Way Home", 2021), "auto"),
 ])
 def test_title_match(title: str, film: Film, expected: str | None) -> None:
     assert match(crit(title), film) == expected
@@ -115,52 +122,21 @@ def test_matcher_never_overrides_manual_choices() -> None:
     assert [m for _, m in store.critiques_for("other")] == ["manual"]
 
 
+def test_stale_auto_link_is_dropped() -> None:
+    store = Store(":memory:")
+    film = Film("burning-2018", "Burning", 2018)
+    store.upsert_film(film)
+    c = crit("Review: Burning")
+    store.add_critique(c)
+    store.auto_link([film], [c])
+    c.title = "Review: something else"
+    store.add_critique(c)
+    store.auto_link([film], [c])
+    assert store.critiques_for("burning-2018") == []
+
+
 def test_upsert_keeps_real_title_over_slug_placeholder() -> None:
     store = Store(":memory:")
     store.upsert_film(Film("burning-2018", "Burning", 2018, 491584))
     store.upsert_film(Film("burning-2018", "burning-2018"))
     assert store.film("burning-2018") == Film("burning-2018", "Burning", 2018, 491584)
-
-
-# cli
-
-def test_film_slug_accepts_urls() -> None:
-    assert cli.film_slug("https://letterboxd.com/film/dune-2021/") == "dune-2021"
-    assert cli.film_slug("https://letterboxd.com/dave/film/dune-2021/3/") == "dune-2021"
-    assert cli.film_slug("dune-2021") == "dune-2021"
-
-
-def test_user_command_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    sources = tmp_path / "sources.toml"
-    sources.write_text('[[source]]\nname = "Pod"\nkind = "podcast"\nfeed = "https://pod/rss"\n'
-                       '[[source]]\nname = "Tube"\nkind = "video"\nfeed = "https://tube/feed"\n', encoding="utf-8")
-    pages = {
-        "https://pod/rss": fixture("podcast.xml"),
-        "https://tube/feed": fixture("youtube.xml"),
-        "https://letterboxd.com/someone/rss/": fixture("letterboxd_rss.xml"),
-        "https://letterboxd.com/someone/": fixture("letterboxd_profile.html"),
-    }
-    monkeypatch.setattr("filcritique.http.get", pages.__getitem__)
-    base = ["--db", str(tmp_path / "t.db"), "--sources", str(sources)]
-
-    assert cli.main(base + ["fetch"]) == 0
-    assert cli.main(base + ["user", "someone"]) == 0
-    out = capsys.readouterr().out
-    favourites = out.split("Favourites")[1]
-    assert "Burning (2018)" in favourites and "Ep. 120 - Burning" in favourites
-    assert "Why High and Low is a perfect film" in favourites
-    assert "(mentioned)" in favourites  # High and Low, in the Burning episode's summary
-    assert "1 film(s) without critique" in favourites  # Secrets & Lies
-
-
-def test_user_command_survives_blocked_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                               capsys: pytest.CaptureFixture[str]) -> None:
-    def fetch(url: str) -> str:
-        if url.endswith("/rss/"):
-            return fixture("letterboxd_rss.xml")
-        raise http.FetchError(f"{url}: HTTP 403")
-
-    monkeypatch.setattr("filcritique.http.get", fetch)
-    assert cli.main(["--db", str(tmp_path / "t.db"), "user", "someone"]) == 0
-    captured = capsys.readouterr()
-    assert "Recently watched (2)" in captured.out and "skipping favourites" in captured.err

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "macros.html" import film_card %}
+{% block title %}{{ username }} · FilCritique{% endblock %}
+{% block main %}
+<section class="intro">
+  <h1><a class="plain" href="https://letterboxd.com/{{ username }}/" rel="noopener">{{ username }}</a></h1>
+  <form class="member-form compact" action="/member" method="get">
+    <label for="u">Another member</label>
+    <div class="row">
+      <input id="u" name="u" placeholder="Letterboxd username" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button class="btn" type="submit">Show</button>
+    </div>
+  </form>
+</section>
+
+{% for section in sections %}
+<section>
+  <h2>{{ section.title }}{% if section.entries %} <span class="count">{{ section.with_critiques|length }} of {{ section.entries|length }} with critiques</span>{% endif %}</h2>
+  {% if section.error %}
+  <p class="empty">Letterboxd did not let us read this part right now. Try again later.</p>
+  {% elif not section.entries %}
+  <p class="empty">Nothing here.</p>
+  {% else %}
+  <div class="stack">
+    {% for entry in section.with_critiques %}{{ film_card(entry) }}{% endfor %}
+  </div>
+  {% if section.without_critiques %}
+  <details class="without"{% if not section.with_critiques %} open{% endif %}>
+    <summary>{{ section.without_critiques|length }} film{{ "s" if section.without_critiques|length != 1 }} without critiques yet</summary>
+    <p>{% for entry in section.without_critiques %}<a href="{{ entry.film.url }}" rel="noopener">{{ entry.film.display_title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  </details>
+  {% endif %}
+  {% if section.title == "Watchlist" and not section.error and section.entries|length >= 28 * watchlist and watchlist < 5 %}
+  <p><a href="?watchlist={{ watchlist + 1 }}">Read more of the watchlist</a></p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

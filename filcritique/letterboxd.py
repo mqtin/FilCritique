@@ -22,6 +22,7 @@ Fetch = Callable[[str], str]
 _SLUG_IN_LINK = re.compile(r"/film/([^/]+)/")
 _POSTER = re.compile(r'data-item-name="([^"]*)"\s+data-item-slug="([^"]*)"')
 _NAME_YEAR = re.compile(r"^(.*) \((\d{4})\)$")
+_IMG = re.compile(r'<img src="([^"]+)"')
 
 
 def _text(item: ET.Element, path: str) -> str:
@@ -38,7 +39,9 @@ def parse_rss(xml: str) -> list[DiaryEntry]:
         year = _text(item, "letterboxd:filmYear")
         tmdb = _text(item, "tmdb:movieId")
         rating = _text(item, "letterboxd:memberRating")
-        film = Film(match.group(1), title, int(year) if year else None, int(tmdb) if tmdb else None)
+        poster = _IMG.search(item.findtext("description") or "")
+        film = Film(match.group(1), title, int(year) if year else None, int(tmdb) if tmdb else None,
+                    html.unescape(poster.group(1)) if poster else "")
         entries.append(DiaryEntry(
             film=film,
             watched=_text(item, "letterboxd:watchedDate"),

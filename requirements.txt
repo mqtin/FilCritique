@@ -1,6 +1,11 @@
+fastapi>=0.115
+uvicorn>=0.32
+jinja2>=3.1
+python-multipart>=0.0.18   # HTML forms
 requests>=2.31
 
 # development
 pytest>=8.0
+httpx2                     # FastAPI's TestClient
 mypy>=1.10
 types-requests

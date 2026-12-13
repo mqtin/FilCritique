@@ -1,0 +1,54 @@
+{# One marker shape per kind of critique: text = red square, podcast = ochre triangle, video = blue circle. #}
+{% macro marker(kind, size=22) -%}
+<svg class="marker" width="{{ size }}" height="{{ size }}" viewBox="0 0 26 26" aria-hidden="true">
+  {%- if kind.value == "text" -%}
+  <rect x="3" y="3" width="20" height="20" fill="#161616"/><rect x="0" y="0" width="20" height="20" fill="#e0472b" stroke="#161616" stroke-width="2"/>
+  {%- elif kind.value == "podcast" -%}
+  <polygon points="13,4 25,24 1,24" fill="#161616"/><polygon points="11,1 22,21 0,21" fill="#e2a62b" stroke="#161616" stroke-width="2" stroke-linejoin="miter"/>
+  {%- else -%}
+  <circle cx="14" cy="14" r="11" fill="#161616"/><circle cx="11" cy="11" r="10" fill="#2340a8" stroke="#161616" stroke-width="2"/>
+  {%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro kind_label(kind) -%}
+{{ {"text": "Text", "podcast": "Podcast", "video": "Video"}[kind.value] }}
+{%- endmacro %}
+
+{% macro critique_item(critique, method="", film=None) -%}
+<li class="critique">
+  {{ marker(critique.kind) }}
+  <div>
+    <a class="critique-title" href="{{ critique.url }}" rel="noopener" target="_blank">{{ critique.title }}</a>
+    <div class="meta">
+      {{ kind_label(critique.kind) }} · {{ critique.source }}{% if critique.published %} · {{ critique.published }}{% endif %}
+      {%- if method == "mention" %} · <span class="mention">mentioned in passing</span>{% endif %}
+    </div>
+    {% if admin and film %}
+    <form class="inline" method="post" action="/admin/unlink">
+      <input type="hidden" name="url" value="{{ critique.url }}">
+      <input type="hidden" name="film" value="{{ film.slug }}">
+      <button class="small-btn" type="submit">Not about this film</button>
+    </form>
+    {% endif %}
+  </div>
+</li>
+{%- endmacro %}
+
+{% macro poster(film, cls="poster") -%}
+{% if film.poster %}<img class="{{ cls }}" src="{{ film.poster }}" alt="" loading="lazy" width="80" height="120">
+{%- else %}<div class="{{ cls }} poster-blank" aria-hidden="true"><span>{{ film.display_title[:1] }}</span></div>{% endif %}
+{%- endmacro %}
+
+{% macro film_card(entry) -%}
+<article class="card film">
+  {{ poster(entry.film) }}
+  <div class="film-body">
+    <h3><a href="/film/{{ entry.film.slug }}">{{ entry.film.display_title }}</a>{% if entry.film.year %} <span class="year">{{ entry.film.year }}</span>{% endif %}</h3>
+    {% if entry.note %}<p class="note">{{ entry.note }}</p>{% endif %}
+    <ul class="critiques">
+      {% for critique, method in entry.critiques %}{{ critique_item(critique, method, entry.film) }}{% endfor %}
+    </ul>
+  </div>
+</article>
+{%- endmacro %}

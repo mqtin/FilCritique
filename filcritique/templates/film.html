@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "macros.html" import critique_item, poster %}
+{% block title %}{{ film.display_title }} · FilCritique{% endblock %}
+{% block main %}
+<section class="card film film-page">
+  {{ poster(film, "poster big") }}
+  <div class="film-body">
+    <h1>{{ film.display_title }}{% if film.year %} <span class="year">{{ film.year }}</span>{% endif %}</h1>
+    <p><a href="{{ film.url }}" rel="noopener">On Letterboxd</a></p>
+    {% if critiques %}
+    <ul class="critiques">
+      {% for critique, method in critiques %}{{ critique_item(critique, method, film) }}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No critique for this film yet.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
