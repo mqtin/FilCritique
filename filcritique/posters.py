@@ -1,7 +1,7 @@
 """Posters for films that came from Wikidata or from a poster grid without one.
 
 Letterboxd's RSS feed gives a poster with each diary entry; every other film (found by a
-critique, or in a watchlist or favourites grid) has none. Its Letterboxd page has it: the
+critique, or in a watchlist grid) has none. Its Letterboxd page has it: the
 pages a visitor is shown ask for their missing posters, and one background thread reads
 them, one page at a time, so a page never waits. A film is asked about once a month at most.
 """

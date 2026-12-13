@@ -25,7 +25,7 @@ PAGES = {
     "https://tube/feed": fixture("youtube.xml"),
     "https://letterboxd.com/someone/rss/": fixture("letterboxd_rss.xml"),
     "https://letterboxd.com/someone/": fixture("letterboxd_profile.html"),
-    "https://letterboxd.com/someone/watchlist/page/1/": "<html></html>",
+    "https://letterboxd.com/someone/watchlist/page/1/": fixture("letterboxd_profile.html"),  # its poster grid
 }
 SOURCES = r'''
 [[source]]
@@ -64,16 +64,15 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 
 def test_member_page_shows_both_kinds_of_links(client: TestClient) -> None:
     assert client.post("/admin/fetch").status_code == 200
-    # a critique about Akira Kurosawa, the director of a favourite
+    # a critique about Akira Kurosawa, the director of a film in the watchlist
     client.post("/admin/add", data={"url": "https://site/kurosawa", "source": "Site", "kind": "text",
                                     "title": "Kurosawa, the emperor", "director": "Akira Kurosawa"})
-    page = client.get("/u/someone").text
-    assert page.index("Recently watched") < page.index("Watchlist") < page.index("Favourites")  # favourites last
-    favourites = page.split("Favourites")[1]
-    assert "Ep. 120 - Burning (Lee Chang-dong)" in favourites  # about the film
-    assert "Why High and Low is a perfect film" in favourites
-    assert "About its director" in favourites and "Kurosawa, the emperor" in favourites
-    assert "1 film without critiques yet" in favourites and "Secrets et Mensonges" in favourites
+    page = client.get("/u/someone?tab=watchlist").text
+    assert "Favourites" not in page
+    assert "Ep. 120 - Burning (Lee Chang-dong)" in page  # about the film
+    assert "Why High and Low is a perfect film" in page
+    assert "About its director" in page and "Kurosawa, the emperor" in page
+    assert "2 films without critiques yet" in page and "Secrets et Mensonges" in page
 
 
 def test_film_and_director_pages(client: TestClient) -> None:
@@ -144,7 +143,7 @@ def test_blocked_profile_still_shows_diary(client: TestClient, monkeypatch: pyte
             return fixture("letterboxd_rss.xml")
         raise http.FetchError(f"{url}: HTTP 403")
     monkeypatch.setattr("filcritique.http.get", blocked)
-    page = client.get("/u/someone")
+    page = client.get("/u/someone?tab=watchlist")
     assert page.status_code == 200 and "did not let us read this part" in page.text
 
 
@@ -189,15 +188,9 @@ def test_tabs_recent_and_watchlist(client: TestClient) -> None:
     client.post("/admin/fetch")
     recent = client.get("/u/someone").text
     assert '<a href="/u/someone" aria-current="page">Recently watched</a>' in recent
-    assert "Dune" in recent.split("Favourites")[0]
-    PAGES["https://letterboxd.com/someone/watchlist/page/1/"] = fixture("letterboxd_profile.html")
-    service.clear_cache()
-    try:
-        watchlist = client.get("/u/someone?tab=watchlist").text
-    finally:
-        PAGES["https://letterboxd.com/someone/watchlist/page/1/"] = "<html></html>"
-    shown = watchlist.split("Favourites")[0]
-    assert 'aria-current="page">Watchlist</a>' in watchlist and "Rocky II" in shown and "Dune" not in shown
+    assert "Dune" in recent and "Rocky II" not in recent
+    watchlist = client.get("/u/someone?tab=watchlist").text
+    assert 'aria-current="page">Watchlist</a>' in watchlist and "Rocky II" in watchlist and "Dune" not in watchlist
 
 
 def test_header_has_fil(client: TestClient) -> None:

@@ -1,7 +1,6 @@
 """Read a Letterboxd member's films without the (invite-only) API.
 
 * recent diary entries: the member RSS feed, ``/<user>/rss/`` (about 50 latest)
-* favourites: the four posters in the ``#favourites`` section of the profile page
 * watchlist: the poster grid of ``/<user>/watchlist/page/N/`` (28 films a page)
 """
 from __future__ import annotations
@@ -67,20 +66,9 @@ def parse_posters(page: str) -> list[Film]:
     return films
 
 
-def parse_favourites(profile: str) -> list[Film]:
-    start = profile.find('id="favourites"')
-    if start < 0:
-        return []
-    end = profile.find("</section>", start)
-    return parse_posters(profile[start:end if end > 0 else None])
-
-
 def recent(user: str, fetch: Fetch | None = None) -> list[DiaryEntry]:
     return parse_rss((fetch or http.get)(f"{BASE}/{user}/rss/"))
 
-
-def favourites(user: str, fetch: Fetch | None = None) -> list[Film]:
-    return parse_favourites((fetch or http.get)(f"{BASE}/{user}/"))
 
 
 def watchlist(user: str, pages: int = 1, fetch: Fetch | None = None) -> list[Film]:

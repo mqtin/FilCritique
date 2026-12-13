@@ -3,7 +3,7 @@
 A website that collects film critiques (articles, podcast episodes, videos) from the
 critics you like and links each one to what it is about: **a film**, or **a director**
 (and so all of their films). Give a Letterboxd username, see their recent films,
-watchlist and favourites, each with its critiques.
+and watchlist, each with its critiques.
 
 ## Run it locally
 
@@ -22,7 +22,7 @@ each source (below), or wait for the 6-hourly refresh (latest items only).
 | Path | What |
 |---|---|
 | `/` (Fil) | Username form, latest linked critiques |
-| `/u/<username>` | Two tabs, Recently watched (RSS, ~50) and Watchlist (`?tab=watchlist`, read only when opened), then Favourites: each film with the critiques about it and about its director |
+| `/u/<username>` | Two tabs, Recently watched (RSS, ~50) and Watchlist (`?tab=watchlist`, read only when opened) : each film with the critiques about it and about its director |
 | `/film/<id>` | A film (Wikidata id, or `lb:<letterboxd slug>`) |
 | `/director/<Wikidata id>` | Critiques about a director, and their films that have critiques |
 | `/sources` | The critics read, with counts |
@@ -110,6 +110,6 @@ database in `/data`). It is not deployed yet; the home server checklist
 - **Films not on Wikidata yet** (recent or small releases: about one in five of Le Rayon
   Vert's new reviews) wait for curation. TMDB has them, with directors; it needs a free
   API key. With one, it would be the next resolver after Wikidata.
-- **Letterboxd's HTML pages** (favourites, watchlist) are often refused (403); the RSS
+- **Letterboxd's HTML pages** (watchlist; favourites, left out for that reason) are often refused (403); the RSS
   feed works. A Letterboxd data export (ZIP of CSVs) would be a reliable alternative.
 - YouTube feeds hold only the latest 15 videos: run `backfill` once per channel.

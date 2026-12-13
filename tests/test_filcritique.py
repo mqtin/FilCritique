@@ -32,12 +32,6 @@ def test_rss_gives_diary_entries_and_skips_lists() -> None:
     assert entries[1].film.title == "Secrets & Lies" and entries[1].rating is None
 
 
-def test_favourites_only_from_their_section() -> None:
-    films = letterboxd.parse_favourites(fixture("letterboxd_profile.html"))
-    assert [(f.slug, f.title, f.year) for f in films] == [
-        ("high-and-low", "High and Low", 1963), ("burning-2018", "Burning", 2018), ("secrets-lies", "Secrets & Lies", 1996)]
-
-
 def test_watchlist_stops_at_empty_page() -> None:
     pages = {"https://letterboxd.com/u/watchlist/page/1/": fixture("letterboxd_profile.html"),
              "https://letterboxd.com/u/watchlist/page/2/": "<html></html>"}

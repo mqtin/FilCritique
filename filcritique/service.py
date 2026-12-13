@@ -117,18 +117,12 @@ def _letterboxd_films(user: str, watchlist_pages: int) -> tuple[RawSections, dic
         ("Recently watched", [(e.film, _diary_note(e.watched, e.rating, e.liked, e.rewatch)) for e in diary])]
     errors: dict[str, str] = {}
     # HTML pages: Letterboxd's bot protection often answers 403, so they are best effort.
-    # Favourites come last: that page is the one most often refused.
     if watchlist_pages:
         try:
             sections.append(("Watchlist", [(f, "") for f in letterboxd.watchlist(user, watchlist_pages)]))
         except http.FetchError as e:
             sections.append(("Watchlist", []))
             errors["Watchlist"] = str(e)
-    try:
-        sections.append(("Favourites", [(f, "") for f in letterboxd.favourites(user)]))
-    except http.FetchError as e:
-        sections.append(("Favourites", []))
-        errors["Favourites"] = str(e)
     with _cache_lock:
         _cache[key] = (time.monotonic(), sections, errors)
     return sections, errors

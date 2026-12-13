@@ -158,7 +158,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         by_title = {s.title: s for s in sections}
         return page(request, "member.html", username=username, tab=tab, watchlist=watchlist,
                     shown=by_title.get("Watchlist" if tab == "watchlist" else "Recently watched"),
-                    recent=by_title.get("Recently watched"), favourites=by_title.get("Favourites"))
+                    recent=by_title.get("Recently watched"))
 
     @app.get("/film/{film_id}", response_class=HTMLResponse)
     def film(request: Request, film_id: str, store: Store = Depends(get_store)) -> HTMLResponse:
