@@ -110,6 +110,7 @@ class Claim:
     director: str = ""  # for a film: the director named next to it
     year: int | None = None  # for a film: the year named next to it
     published: int | None = None  # the critique's year: a film reviewed in 2019 is likely a recent one
+    either: bool = False  # one of a film/director pair for the same name ("X feat. guest"): keep the one found
 
     def __str__(self) -> str:
         if self.about is About.DIRECTOR:

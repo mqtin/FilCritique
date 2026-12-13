@@ -93,6 +93,7 @@ def link(store: Store, sources: Iterable[Source], critiques: Iterable[Critique],
 
     for critique, claims in pending:
         store.drop_auto_links(critique.url)
+        claims = _settle_either(store, claims)
         store.set_claims(critique.url, claims)
         linked = False
         for claim in claims:
@@ -111,6 +112,16 @@ def link(store: Store, sources: Iterable[Source], critiques: Iterable[Critique],
             report.unresolved.append((critique, claims))
     store.commit()
     return report
+
+
+def _settle_either(store: Store, claims: list[Claim]) -> list[Claim]:
+    """Of a film/director pair for one name ("Uncut Gems feat. …", "Sam Raimi feat. …"), keep what
+    Wikidata found; when it found neither, keep both for the curation queue."""
+    def found(c: Claim) -> bool:
+        row = store.cached_claim(c)
+        return bool(row and (row["film_id"] or row["person_qid"]))
+    names_found = {c.name.lower() for c in claims if c.either and found(c)}
+    return [c for c in claims if not c.either or c.name.lower() not in names_found or found(c)]
 
 
 def resolve_key(claim: Claim) -> tuple[str, str, str, int | None, int | None]:

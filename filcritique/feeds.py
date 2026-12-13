@@ -45,8 +45,8 @@ def load_sources(path: Path) -> list[Source]:
                 if rule.field not in FIELDS:
                     raise ValueError(f"rule field {rule.field!r} is not one of {FIELDS}")
                 compiled = re.compile(rule.pattern)
-                if not {"film", "person"} & set(compiled.groupindex):
-                    raise ValueError(f"rule {rule.pattern!r} has no (?P<film>…) or (?P<person>…) group")
+                if not {"film", "person", "subject"} & set(compiled.groupindex):
+                    raise ValueError(f"rule {rule.pattern!r} has no (?P<film>…), (?P<person>…) or (?P<subject>…) group")
             for pattern in entry.get("skip", []):
                 re.compile(pattern)
             fields = tuple(entry.get("fields", ()))

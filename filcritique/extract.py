@@ -21,6 +21,8 @@ DEFAULT_RULES = (
 )
 _SPLIT_FILMS = re.compile(r"\s+/\s+")  # "Les Passagers de la nuit / Il buco" (not "15/18")
 _SPLIT_PEOPLE = re.compile(r"\s+(?:et|and|&)\s+|\s*/\s*|\s*,\s*")
+_SPLIT_SUBJECT = re.compile(r"\s+(?:et|and|&)\s+|\s*/\s*")  # not commas: "Jeanne Dielman, 23, quai …"
+_SENTENCE = re.compile(r"[:?!]")
 _TRAILING = re.compile(r"[\s,;:@\-–]+$")  # a title may end with ! ? . ("Au poste !", "K.O.")
 _LEADING = re.compile(r"^[\s@#\-–:]+")
 
@@ -80,6 +82,14 @@ def claims(critique: Critique, source: Source) -> list[Claim]:
                     found.extend(Claim(About.FILM, n, director, year, published) for n in names)
                 if "person" in groups:
                     found.extend(Claim(About.DIRECTOR, n) for n in split_people(groups["person"]))
+                if "subject" in groups:  # a film or a director, the metadata does not say which: ask for both
+                    films = [n for n in (clean(x) for x in _SPLIT_FILMS.split(groups["subject"])) if n]
+                    found.extend(Claim(About.FILM, n, published=published, either=True) for n in films)
+                    if not _SENTENCE.search(groups["subject"]):  # "Trump, l'IA et le cinéma : …?" names nobody
+                        found.extend(Claim(About.DIRECTOR, n, either=True)
+                                     for n in (clean(x) for x in _SPLIT_SUBJECT.split(groups["subject"])) if n)
+    sure = {(c.name.lower()) for c in found if not c.either}
+    found = [c for c in found if not c.either or c.name.lower() not in sure]  # a precise rule said what it is
     unique: list[Claim] = []
     for claim in found:  # the same film from two rules or fields: keep the most precise
         same = [c for c in unique if c.about is claim.about and c.name.lower() == claim.name.lower()]

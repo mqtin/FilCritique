@@ -46,10 +46,12 @@ channel_id = "UCu2OdmkYa7PE1hbe8VYnRmQ"
 [[source.rule]]
 field = "title"
 pattern = '''(?:^|\s[-–|/&]\s|:\s)(?P<film>(?![ÉE]pisode\s*\d)(?:(?!\s[-–]\s)[^()|:/&@#]){2,80}?)\s*\((?P<director>[A-ZÀ-Þ][^()0-9#@]+?)\)'''
-# "Sam Raimi feat. Nico Prat", "EN SALLES - Mikio Naruse feat. …", "Fellini / Pasolini feat. …"
+# "X feat. guest": X is a director ("Sam Raimi feat. Nico Prat", "Fellini / Pasolini feat. …") or a film
+# ("Uncut Gems feat. …", "Jeanne Dielman, 23, quai du commerce, 1080 Bruxelles feat. …"): subject = try both.
+# After a " - " ("EN SALLES - Mikio Naruse feat.", "Festival Microciné 2023 - Mandingo feat."), the last part.
 [[source.rule]]
 field = "title"
-pattern = '''^(?:[A-ZÀ-Þ ]{3,}\s[-–]\s)?(?P<person>(?:(?!\s[-–]\s)[^,(@:#«»"])+?)\s+feat\b'''
+pattern = '''(?:^|\s[-–]\s)(?P<subject>(?![#\d])(?:(?!\s[-–]\s)[^(@#«»"])+?)\s+feat\b'''
 # "Mehdi Benallal, cinéaste"
 [[source.rule]]
 field = "title"

@@ -111,15 +111,23 @@ def test_gene_occasionnee_skips_books() -> None:
     ("Les Bonnes intentions - Ep. 4 - White dog (Samuel Fuller)", ["film White dog (Samuel Fuller)"]),
     ("TVB 19 - Merci d'être venu (Alain Cavalier) & Paper Tiger (James Gray)",
      ["film Merci d'être venu (Alain Cavalier)", "film Paper Tiger (James Gray)"]),
-    ("Sam Raimi feat. Nico Prat", ["director Sam Raimi"]),
-    ("Fellini / Pasolini feat. Anne-Violaine Houcke", ["director Fellini", "director Pasolini"]),
-    ("EN SALLES - Mikio Naruse feat. Emmanuel Atlan", ["director Mikio Naruse"]),
+    # "X feat.": a film or a director, both are asked (the linker keeps what Wikidata finds)
+    ("Sam Raimi feat. Nico Prat", ["film Sam Raimi", "director Sam Raimi"]),
+    ("Fellini / Pasolini feat. Anne-Violaine Houcke",
+     ["film Fellini", "film Pasolini", "director Fellini", "director Pasolini"]),
+    ("EN SALLES - Mikio Naruse feat. Emmanuel Atlan", ["film Mikio Naruse", "director Mikio Naruse"]),
+    ("Uncut Gems feat. Nicolas Moreno & Séverine Danflous", ["film Uncut Gems", "director Uncut Gems"]),
+    ("Jeanne Dielman, 23, quai du commerce, 1080 Bruxelles feat. Corinne Maury",
+     ["film Jeanne Dielman, 23, quai du commerce, 1080 Bruxelles",
+      "director Jeanne Dielman, 23, quai du commerce, 1080 Bruxelles"]),
+    ("Festival Microciné 2023 - Mandingo feat. Nicolas Tellop", ["film Mandingo", "director Mandingo"]),
     ("Mehdi Benallal, cinéaste", ["director Mehdi Benallal"]),
     ("Céline Rouzet, cinéaste (140 km à l'ouest du paradis)",
      ["director Céline Rouzet", "film 140 km à l'ouest du paradis (Céline Rouzet)"]),
     ("#12 Cycle Hong Sangsoo - Ha Ha Ha feat. Jérémy Quicke", ["film Ha Ha Ha (Hong Sangsoo)"]),
     ("Fabio Frizzi, compositeur", []),
-    ("Trump, l’IA et le cinéma : quel avenir pour l’humain ? feat. David da Silva", []),
+    ("Trump, l’IA et le cinéma : quel avenir pour l’humain ? feat. David da Silva",
+     ["film Trump, l’IA et le cinéma : quel avenir pour l’humain ?"]),  # finds nothing: stays in the queue
 ])
 def test_microcine_rules(title: str, expected: list[str]) -> None:
     assert claims_of("Microciné", title) == expected
@@ -322,3 +330,16 @@ def test_wikidata_error_keeps_the_answers_already_received(monkeypatch: pytest.M
     assert report.error == "timed out"
     cached = store.cached_claim(Claim(About.FILM, "Burning", published=2019))
     assert cached is not None and cached["film_id"] == "Q100"  # the first chunk's answer stays
+
+
+def test_either_claims_keep_what_wikidata_found() -> None:
+    store = Store(":memory:")
+    source = Source("T", Kind.VIDEO, "https://t", rules=(Rule("title", r"^(?P<subject>.+?)\s+feat\b"),))
+    for i, title in enumerate(["Her feat. a guest", "Hong Sang-soo feat. another", "Nothing known feat. x"]):
+        store.add_critique(Critique(f"https://t/{i}", "T", Kind.VIDEO, title, "2014-01-01"))
+    linker.link(store, [source], store.critiques(), fake())
+    assert [str(c) for c in store.claims("https://t/0")] == ["film Her"]
+    assert [str(c) for c in store.claims("https://t/1")] == ["director Hong Sang-soo"]
+    assert [str(c) for c in store.claims("https://t/2")] == ["film Nothing known", "director Nothing known"]
+    assert [c.url for c in store.critiques_about_film("Q103")] == ["https://t/0"]
+    assert [c.url for c in store.critiques_about_person("Q5")] == ["https://t/1"]
