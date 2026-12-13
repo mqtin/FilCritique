@@ -95,8 +95,8 @@ director → `backfill` → add a test case for its title formats in `tests/test
 ## Deploying
 
 `Dockerfile` builds the production image (uvicorn on :8080, user 1000, `/healthz`,
-database in `/data`). It is not deployed yet; the home server checklist
-(`homeserver/CLAUDE.md`, section 8) covers adding it as `filcritique.mletz.com`.
+database in `/data`, a volume). Set `FILCRITIQUE_ADMIN=1` only behind an access check
+(a reverse proxy or Cloudflare Access on `/admin`): the curation pages have no login.
 
 ## Development
 
