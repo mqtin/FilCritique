@@ -33,7 +33,7 @@ def test_rss_gives_diary_entries_and_skips_lists() -> None:
 
 
 def test_watchlist_stops_at_empty_page() -> None:
-    pages = {"https://letterboxd.com/u/watchlist/page/1/": fixture("letterboxd_profile.html"),
+    pages = {"https://letterboxd.com/u/watchlist/": fixture("letterboxd_profile.html"),
              "https://letterboxd.com/u/watchlist/page/2/": "<html></html>"}
     films = letterboxd.watchlist("u", pages=5, fetch=pages.__getitem__)
     assert [f.slug for f in films] == ["high-and-low", "burning-2018", "secrets-lies", "rocky-ii"]
@@ -343,3 +343,9 @@ def test_either_claims_keep_what_wikidata_found() -> None:
     assert [str(c) for c in store.claims("https://t/2")] == ["film Nothing known", "director Nothing known"]
     assert [c.url for c in store.critiques_about_film("Q103")] == ["https://t/0"]
     assert [c.url for c in store.critiques_about_person("Q5")] == ["https://t/1"]
+
+
+def test_films_grid_gives_rating_and_like() -> None:
+    films = letterboxd.parse_watched(fixture("letterboxd_films.html"))
+    assert [(f.slug, rating, liked) for f, rating, liked in films] == [
+        ("high-and-low", 4.0, False), ("burning-2018", 5.0, True), ("her", None, True)]

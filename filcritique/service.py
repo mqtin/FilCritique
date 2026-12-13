@@ -97,40 +97,50 @@ def _diary_note(watched: str, rating: float | None, liked: bool, rewatch: bool) 
 
 
 RawSections = list[tuple[str, list[tuple[Film, str]]]]  # section title, (film, note) pairs
-_cache: dict[tuple[str, int], tuple[float, RawSections, dict[str, str]]] = {}
+_cache: dict[tuple[str, str, int], tuple[float, RawSections, dict[str, str]]] = {}
 _cache_lock = threading.Lock()
+TABS = {"recent": "Recently watched", "films": "Films", "watchlist": "Watchlist"}
 
 
-def _letterboxd_films(user: str, watchlist_pages: int) -> tuple[RawSections, dict[str, str]]:
-    """Films per section, and per section the error that hid it. Cached for a while.
+def _letterboxd_films(user: str, tab: str, pages: int) -> tuple[RawSections, dict[str, str]]:
+    """The diary (always: it is the reliable part and says which tab to open), plus the films of
+    ``tab`` when it is another one, and per section the error that hid it. Cached for a while.
 
-    Raises http.FetchError when even the RSS feed (the reliable part) fails.
+    Raises http.FetchError when even the RSS feed fails.
     """
-    key = (user.lower(), watchlist_pages)
+    key = (user.lower(), tab, pages)
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and time.monotonic() - hit[0] < MEMBER_CACHE_SECONDS:
+        # a refusal is kept a minute only: Letterboxd's bot protection lets go soon
+        if hit and time.monotonic() - hit[0] < (60 if hit[2] else MEMBER_CACHE_SECONDS):
             return hit[1], hit[2]
 
     diary = letterboxd.recent(user)
     sections: RawSections = [
-        ("Recently watched", [(e.film, _diary_note(e.watched, e.rating, e.liked, e.rewatch)) for e in diary])]
+        (TABS["recent"], [(e.film, _diary_note(e.watched, e.rating, e.liked, e.rewatch)) for e in diary])]
     errors: dict[str, str] = {}
-    # HTML pages: Letterboxd's bot protection often answers 403, so they are best effort.
-    if watchlist_pages:
-        try:
-            sections.append(("Watchlist", [(f, "") for f in letterboxd.watchlist(user, watchlist_pages)]))
-        except http.FetchError as e:
-            sections.append(("Watchlist", []))
-            errors["Watchlist"] = str(e)
+    # HTML pages: Letterboxd's bot protection often answers 403, so they are best effort,
+    # and only the one of the open tab is read.
+    try:
+        if tab == "watchlist":
+            sections.append((TABS[tab], [(f, "") for f in letterboxd.watchlist(user, pages)]))
+        elif tab == "films":
+            films = letterboxd.watched(user, pages)
+            films.sort(key=lambda f: not f[2])  # liked first: the grid has no date order to keep
+            sections.append((TABS[tab], [(f, ", ".join(x for x in (f"{rating:g}/5" if rating else "",
+                                                                   "liked" if liked else "") if x))
+                                         for f, rating, liked in films]))
+    except http.FetchError as e:
+        sections.append((TABS[tab], []))
+        errors[TABS[tab]] = str(e)
     with _cache_lock:
         _cache[key] = (time.monotonic(), sections, errors)
     return sections, errors
 
 
-def member_report(store: Store, user: str, watchlist_pages: int = 1,
+def member_report(store: Store, user: str, tab: str = "recent", pages: int = 1,
                   query: wikidata.Query = wikidata.sparql) -> list[Section]:
-    raw, errors = _letterboxd_films(user, watchlist_pages)
+    raw, errors = _letterboxd_films(user, tab, pages)
     all_films = list({f.slug: f for _, entries in raw for f, _ in entries}.values())
     known = {f.slug: f for f in linker.identify_films(store, all_films, query)}
     report = []

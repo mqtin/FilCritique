@@ -144,3 +144,4 @@ code { font-size: .9em; background: var(--white); border: 2px solid var(--ink); 
 .tabs a:hover { background: var(--ochre); }
 .tabs a[aria-current="page"] { background: var(--ink); color: var(--paper); }
 .tab-panel > p.count, section > p.count { margin: 0 0 14px; }
+.liked { color: var(--red); }

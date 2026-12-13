@@ -25,7 +25,10 @@ PAGES = {
     "https://tube/feed": fixture("youtube.xml"),
     "https://letterboxd.com/someone/rss/": fixture("letterboxd_rss.xml"),
     "https://letterboxd.com/someone/": fixture("letterboxd_profile.html"),
-    "https://letterboxd.com/someone/watchlist/page/1/": fixture("letterboxd_profile.html"),  # its poster grid
+    "https://letterboxd.com/someone/watchlist/": fixture("letterboxd_profile.html"),  # its poster grid
+    "https://letterboxd.com/someone/films/": fixture("letterboxd_films.html"),
+    "https://letterboxd.com/quiet/rss/": '<rss><channel><title>quiet</title></channel></rss>',
+    "https://letterboxd.com/quiet/films/": fixture("letterboxd_films.html"),
 }
 SOURCES = r'''
 [[source]]
@@ -187,7 +190,7 @@ def test_relink_asks_for_confirmation_first(client: TestClient) -> None:
 def test_tabs_recent_and_watchlist(client: TestClient) -> None:
     client.post("/admin/fetch")
     recent = client.get("/u/someone").text
-    assert '<a href="/u/someone" aria-current="page">Recently watched</a>' in recent
+    assert '<a href="/u/someone?tab=recent" aria-current="page">Recently watched</a>' in recent
     assert "Dune" in recent and "Rocky II" not in recent
     watchlist = client.get("/u/someone?tab=watchlist").text
     assert 'aria-current="page">Watchlist</a>' in watchlist and "Rocky II" in watchlist and "Dune" not in watchlist
@@ -196,3 +199,18 @@ def test_tabs_recent_and_watchlist(client: TestClient) -> None:
 def test_header_has_fil(client: TestClient) -> None:
     assert '<a href="/" aria-current="page">Fil</a>' in client.get("/").text
     assert '<a href="/sources" aria-current="page">Sources</a>' in client.get("/sources").text
+
+
+def test_films_tab_puts_liked_films_first(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    page = client.get("/u/someone?tab=films").text
+    assert 'aria-current="page">Films</a>' in page and "Liked films first" in page
+    # Burning (liked, 5/5) and Her (liked) before High and Low (4/5, not liked)
+    assert page.index("Burning") < page.index("Entre le ciel")  # among the films with critiques
+    assert "1 film without critiques yet" in page and 'Her</a> <span class="liked" title="liked">♥</span>' in page
+    assert "5/5, liked" in page and "4/5" in page
+
+
+def test_empty_diary_opens_the_films_tab(client: TestClient) -> None:
+    page = client.get("/u/quiet").text
+    assert 'aria-current="page">Films</a>' in page and "Liked films first" in page

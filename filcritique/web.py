@@ -141,14 +141,17 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         return RedirectResponse(f"/u/{m.group(1) if m else name}" if name else "/", status_code=303)
 
     @app.get("/u/{username}", response_class=HTMLResponse)
-    def member(request: Request, username: str, tab: str = "recent", watchlist: int = 1,
+    def member(request: Request, username: str, tab: str = "", pages: int = 1,
                store: Store = Depends(get_store)) -> HTMLResponse:
         if not USERNAME.match(username):
             return page(request, "error.html", 404, message=f"“{username}” is not a Letterboxd username.")
-        tab = "watchlist" if tab == "watchlist" else "recent"
-        watchlist = max(1, min(watchlist, 5))
-        try:  # the watchlist is read only when its tab is open
-            sections = service.member_report(store, username, watchlist if tab == "watchlist" else 0, ask)
+        tab = tab if tab in service.TABS else ""
+        pages = max(1, min(pages, 5))
+        try:  # a tab's Letterboxd page is read only when the tab is open
+            sections = service.member_report(store, username, tab or "recent", pages, ask)
+            if not tab and not sections[0].entries:  # nothing in the diary: show the films watched
+                tab = "films"
+                sections = service.member_report(store, username, tab, pages, ask)
         except http.FetchError as e:
             missing = "HTTP 404" in str(e)
             return page(request, "error.html", 404 if missing else 502,
@@ -156,9 +159,9 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
                         else "Letterboxd did not answer. Try again in a minute.")
         want_posters(store, [e.film for s in sections for e in s.entries])
         by_title = {s.title: s for s in sections}
-        return page(request, "member.html", username=username, tab=tab, watchlist=watchlist,
-                    shown=by_title.get("Watchlist" if tab == "watchlist" else "Recently watched"),
-                    recent=by_title.get("Recently watched"))
+        tab = tab or "recent"
+        return page(request, "member.html", username=username, tab=tab, pages=pages, tabs=service.TABS,
+                    shown=by_title.get(service.TABS[tab]), per_page={"films": 72, "watchlist": 28}.get(tab, 0))
 
     @app.get("/film/{film_id}", response_class=HTMLResponse)
     def film(request: Request, film_id: str, store: Store = Depends(get_store)) -> HTMLResponse:

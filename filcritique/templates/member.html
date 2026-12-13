@@ -15,10 +15,10 @@
   {% if section.without_critiques %}
   <details class="without"{% if not section.with_critiques %} open{% endif %}>
     <summary>{{ section.without_critiques|length }} film{{ "s" if section.without_critiques|length != 1 }} without critiques yet</summary>
-    <p>{% for entry in section.without_critiques %}<a href="{{ entry.film.url }}" rel="noopener">{{ entry.film.display_title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    <p>{% for entry in section.without_critiques %}<a href="{{ entry.film.url }}" rel="noopener">{{ entry.film.display_title }}</a>{% if "liked" in entry.note %} <span class="liked" title="liked">♥</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
   </details>
   {% endif %}
-  {% if more %}<p><a href="?tab=watchlist&amp;watchlist={{ watchlist + 1 }}">Read more of the watchlist</a></p>{% endif %}
+  {% if more %}<p><a href="?tab={{ tab }}&amp;pages={{ pages + 1 }}">Read more of the {{ "films" if tab == "films" else "watchlist" }}</a></p>{% endif %}
   {% endif %}
 {% endmacro %}
 
@@ -36,12 +36,14 @@
 
 <section>
   <nav class="tabs" aria-label="Films of {{ username }}">
-    <a href="/u/{{ username }}"{% if tab == "recent" %} aria-current="page"{% endif %}>Recently watched</a>
-    <a href="/u/{{ username }}?tab=watchlist"{% if tab == "watchlist" %} aria-current="page"{% endif %}>Watchlist</a>
+    {% for key, label in tabs.items() %}
+    <a href="/u/{{ username }}?tab={{ key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
   </nav>
   <div class="tab-panel">
     {% if shown %}
-    {{ section_body(shown, more=tab == "watchlist" and not shown.error and shown.entries|length >= 28 * watchlist and watchlist < 5) }}
+    {% if tab == "films" and shown.entries %}<p class="note">Liked films first; Letterboxd does not say when the others were watched.</p>{% endif %}
+    {{ section_body(shown, more=per_page and not shown.error and shown.entries|length >= per_page * pages and pages < 5) }}
     {% endif %}
   </div>
 </section>

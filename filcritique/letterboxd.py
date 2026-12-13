@@ -2,6 +2,8 @@
 
 * recent diary entries: the member RSS feed, ``/<user>/rss/`` (about 50 latest)
 * watchlist: the poster grid of ``/<user>/watchlist/page/N/`` (28 films a page)
+* films watched: the poster grid of ``/<user>/films/page/N/`` (72 a page), with the member's
+  rating and like under each poster; in Letterboxd's order, not by date watched
 """
 from __future__ import annotations
 
@@ -66,6 +68,11 @@ def parse_posters(page: str) -> list[Film]:
     return films
 
 
+def _page(url: str, page: int) -> str:
+    """Page 1 at the plain address, as Letterboxd's own links give it: ``…/page/1/`` is refused (403)."""
+    return url if page == 1 else f"{url}page/{page}/"
+
+
 def recent(user: str, fetch: Fetch | None = None) -> list[DiaryEntry]:
     return parse_rss((fetch or http.get)(f"{BASE}/{user}/rss/"))
 
@@ -74,7 +81,35 @@ def recent(user: str, fetch: Fetch | None = None) -> list[DiaryEntry]:
 def watchlist(user: str, pages: int = 1, fetch: Fetch | None = None) -> list[Film]:
     films: list[Film] = []
     for page in range(1, pages + 1):
-        batch = parse_posters((fetch or http.get)(f"{BASE}/{user}/watchlist/page/{page}/"))
+        batch = parse_posters((fetch or http.get)(_page(f"{BASE}/{user}/watchlist/", page)))
+        if not batch:
+            break
+        films.extend(batch)
+    return films
+
+
+_GRID_ITEM = re.compile(r'<li class="griditem"')
+_RATED = re.compile(r"\brated-(\d+)\b")
+
+
+def parse_watched(page: str) -> list[tuple[Film, float | None, bool]]:
+    """A member's films grid: each film with their rating (out of 5) and whether they liked it."""
+    found: list[tuple[Film, float | None, bool]] = []
+    seen: set[str] = set()
+    for chunk in _GRID_ITEM.split(page)[1:]:
+        films = parse_posters(chunk)
+        if not films or films[0].slug in seen:
+            continue
+        seen.add(films[0].slug)
+        rated = _RATED.search(chunk)
+        found.append((films[0], int(rated.group(1)) / 2 if rated else None, "icon-liked" in chunk))
+    return found
+
+
+def watched(user: str, pages: int = 1, fetch: Fetch | None = None) -> list[tuple[Film, float | None, bool]]:
+    films: list[tuple[Film, float | None, bool]] = []
+    for page in range(1, pages + 1):
+        batch = parse_watched((fetch or http.get)(_page(f"{BASE}/{user}/films/", page)))
         if not batch:
             break
         films.extend(batch)

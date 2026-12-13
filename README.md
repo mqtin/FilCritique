@@ -22,7 +22,7 @@ each source (below), or wait for the 6-hourly refresh (latest items only).
 | Path | What |
 |---|---|
 | `/` (Fil) | Username form, latest linked critiques |
-| `/u/<username>` | Two tabs, Recently watched (RSS, ~50) and Watchlist (`?tab=watchlist`, read only when opened) : each film with the critiques about it and about its director |
+| `/u/<username>` | Three tabs: Recently watched (RSS, ~50), Films (all films watched, 72 a page, liked first: the grid has no watch dates; opened first when the diary is empty) and Watchlist. A tab's Letterboxd page is read only when it is opened. Each film with the critiques about it and about its director |
 | `/film/<id>` | A film (Wikidata id, or `lb:<letterboxd slug>`) |
 | `/director/<Wikidata id>` | Critiques about a director, and their films that have critiques |
 | `/sources` | The critics read, with counts |
