@@ -4,8 +4,9 @@
 {% block main %}
 <section class="intro">
   <h1>Critiques you trust, for the films you watch.</h1>
-  <p class="lead">Give a Letterboxd username. FilCritique shows the member's recent films, favourites and watchlist,
-    each with the texts, podcasts and videos of {{ source_count }} chosen critic{{ "s" if source_count != 1 }} about it.</p>
+  <p class="lead">Give a Letterboxd username. FilCritique shows the member's recent films, watchlist and favourites,
+    each with the texts, podcasts and videos of {{ source_count }} chosen critic{{ "s" if source_count != 1 }}:
+    about the film itself, or about its director.</p>
   <form class="member-form" action="/member" method="get">
     <label for="u">Letterboxd username</label>
     <div class="row">
@@ -24,17 +25,18 @@
   <h2>Latest critiques</h2>
   {% if latest %}
   <div class="stack">
-    {% for critique, films in latest %}
+    {% for critique, films, people in latest %}
     <article class="card latest">
       <ul class="critiques">{{ critique_item(critique) }}</ul>
-      <p class="about">About:
-        {% for f in films %}<a href="/film/{{ f.slug }}">{{ f.display_title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      <p class="about">About
+        {% for f in films %}<a href="/film/{{ f.id }}">{{ f.display_title }}</a>{% if f.year %} ({{ f.year }}){% endif %}{% if not loop.last or people %}, {% endif %}{% endfor %}
+        {% for p in people %}the director <a href="/director/{{ p.qid }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
       </p>
     </article>
     {% endfor %}
   </div>
   {% else %}
-  <p class="empty">No critique linked to a film yet.{% if admin %} <a href="/admin">Fetch the sources</a>.{% endif %}</p>
+  <p class="empty">No critique linked yet.{% if admin %} <a href="/admin">Fetch the sources</a>.{% endif %}</p>
   {% endif %}
 </section>
 {% endblock %}

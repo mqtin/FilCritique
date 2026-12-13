@@ -106,3 +106,16 @@ code { font-size: .9em; background: var(--white); border: 2px solid var(--ink); 
   .meta, .note, .about, .summary, .legend, footer { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* two kinds of links, director pages, curation */
+.by a { color: inherit; }
+.about-label { font-size: 15px; font-weight: 800; margin: 16px 0 0; color: var(--muted); }
+.about-label a { color: var(--ink); }
+.critiques.flush { margin-top: 0; }
+.claims { list-style: none; padding: 0; margin: 0 0 12px; font-size: 15px; display: flex; flex-direction: column; gap: 8px; }
+.claims form.inline { display: inline-block; margin: 4px 6px 0 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; font-weight: 800; font-size: 15px; }
+.filters a { color: var(--ink); }
+.filters a.current { background: var(--ochre); padding: 0 6px; text-decoration: none; border: 2px solid var(--ink); }
+.small-btn.tall { padding: 9px 16px; font-size: 15px; }
+.queue select { border: 2px solid var(--ink); }

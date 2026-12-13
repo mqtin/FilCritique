@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "macros.html" import critique_item, film_card %}
+{% block title %}{{ person.name }} · FilCritique{% endblock %}
+{% block main %}
+<section>
+  <h1>{{ person.name }}</h1>
+  <p class="note"><a href="{{ person.url }}" rel="noopener">On Wikidata</a></p>
+  <h2>About {{ person.name }}</h2>
+  {% if critiques %}
+  <div class="card"><ul class="critiques flush">{% for c in critiques %}{{ critique_item(c, ("director", person.qid)) }}{% endfor %}</ul></div>
+  {% else %}<p class="empty">No critique about the director as such yet.</p>{% endif %}
+</section>
+{% if films %}
+<section>
+  <h2>Their films, with critiques</h2>
+  <div class="stack">{% for e in films %}{{ film_card(e) }}{% endfor %}</div>
+</section>
+{% endif %}
+{% endblock %}

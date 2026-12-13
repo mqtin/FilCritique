@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from fakewikidata import fake
 from filcritique import http, service
-from filcritique.web import create_app, film_slug
+from filcritique.web import create_app
 
 FIX = Path(__file__).parent / "fixtures"
 HOST = "http://testserver"
@@ -24,6 +25,22 @@ PAGES = {
     "https://letterboxd.com/someone/": fixture("letterboxd_profile.html"),
     "https://letterboxd.com/someone/watchlist/page/1/": "<html></html>",
 }
+SOURCES = r'''
+[[source]]
+name = "Pod"
+kind = "podcast"
+feed = "https://pod/rss"
+[[source.rule]]
+field = "title"
+pattern = '^Ep\. \d+ - (?P<film>[^(]+?)(?: \((?P<director>[^)]+)\))?$'
+[[source]]
+name = "Tube"
+kind = "video"
+feed = "https://tube/feed"
+[[source.rule]]
+field = "title"
+pattern = '^Why (?P<film>.+?) is a perfect film$'
+'''
 
 
 def fake_get(url: str) -> str:
@@ -37,39 +54,61 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     monkeypatch.setattr("filcritique.http.get", fake_get)
     service.clear_cache()
     sources = tmp_path / "sources.toml"
-    sources.write_text('[[source]]\nname = "Pod"\nkind = "podcast"\nfeed = "https://pod/rss"\n'
-                       '[[source]]\nname = "Tube"\nkind = "video"\nfeed = "https://tube/feed"\n', encoding="utf-8")
-    app = create_app(tmp_path / "t.db", sources, admin=True, refresh=False)
+    sources.write_text(SOURCES, encoding="utf-8")
+    app = create_app(tmp_path / "t.db", sources, admin=True, refresh=False, query=fake())
     with TestClient(app, headers={"origin": HOST}) as c:
         yield c
 
 
-def test_member_page_shows_critiques_by_section(client: TestClient) -> None:
+def test_member_page_shows_both_kinds_of_links(client: TestClient) -> None:
     assert client.post("/admin/fetch").status_code == 200
+    # a critique about Akira Kurosawa, the director of a favourite
+    client.post("/admin/add", data={"url": "https://site/kurosawa", "source": "Site", "kind": "text",
+                                    "title": "Kurosawa, the emperor", "director": "Akira Kurosawa"})
     page = client.get("/u/someone").text
-    favourites = page.split("Favourites")[1].split("Watchlist")[0]
-    assert "Ep. 120 - Burning" in favourites and "Why High and Low is a perfect film" in favourites
-    assert "mentioned in passing" in favourites  # High and Low, in the Burning episode's summary
-    assert "1 film without critiques yet" in favourites and "Secrets &amp; Lies" in favourites
+    assert page.index("Recently watched") < page.index("Watchlist") < page.index("Favourites")  # favourites last
+    favourites = page.split("Favourites")[1]
+    assert "Ep. 120 - Burning (Lee Chang-dong)" in favourites  # about the film
+    assert "Why High and Low is a perfect film" in favourites
+    assert "About its director" in favourites and "Kurosawa, the emperor" in favourites
+    assert "1 film without critiques yet" in favourites and "Secrets et Mensonges" in favourites
+
+
+def test_film_and_director_pages(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    film = client.get("/film/Q100").text
+    assert "Burning" in film and "Lee Chang-dong" in film and "Ep. 120" in film
+    client.post("/admin/link", data={"url": "https://pod.example.com/119", "about": "director", "ref": "Q4"})
+    director = client.get("/director/Q4").text
+    assert "Spike Jonze" in director and "Ep. 119 - Her" in director
+    assert client.get("/director/Q999").status_code == 404
 
 
 def test_home_lists_latest_linked_critiques(client: TestClient) -> None:
     client.post("/admin/fetch")
-    client.get("/u/someone")  # makes the films known, so the matcher can link them
     home = client.get("/").text
-    assert "Why High and Low is a perfect film" in home and 'href="/film/high-and-low"' in home
+    assert "Why High and Low is a perfect film" in home and 'href="/film/Q101"' in home
 
 
-def test_manual_link_and_unlink(client: TestClient) -> None:
+def test_queue_offers_wikidata_candidates(client: TestClient) -> None:
     client.post("/admin/fetch")
-    assert "Ep. 119 - Her" in client.get("/admin").text  # "Her" is not a known film yet: waits for one
-    r = client.post("/admin/link", data={"url": "https://pod.example.com/119", "film": "https://letterboxd.com/film/her/"},
+    admin = client.get("/admin").text
+    assert "Ep. 119 - Her" in admin  # two films called "Her", nothing to choose between them
+    assert "Her (2013, Spike Jonze)" in admin  # offered as a one-click choice
+    r = client.post("/admin/link", data={"url": "https://pod.example.com/119", "about": "film",
+                                         "ref": "https://letterboxd.com/film/her/"},
                     headers={"referer": f"{HOST}/admin"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/admin"
-    assert "Ep. 119 - Her" in client.get("/film/her").text
+    assert "Ep. 119 - Her" in client.get("/film/Q103").text
     assert "Ep. 119 - Her" not in client.get("/admin").text
-    client.post("/admin/unlink", data={"url": "https://pod.example.com/119", "film": "her"})
-    assert "Ep. 119 - Her" not in client.get("/film/her").text
+    client.post("/admin/unlink", data={"url": "https://pod.example.com/119", "about": "film", "ref": "Q103"})
+    assert "Ep. 119 - Her" not in client.get("/film/Q103").text
+
+
+def test_bad_reference_is_a_400(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    r = client.post("/admin/link", data={"url": "https://pod.example.com/119", "about": "director", "ref": "Nobody Atall"})
+    assert r.status_code == 400 and "no single director" in r.text
 
 
 def test_ignore_takes_it_out_of_the_queue(client: TestClient) -> None:
@@ -78,21 +117,12 @@ def test_ignore_takes_it_out_of_the_queue(client: TestClient) -> None:
     assert "Ep. 119 - Her" not in client.get("/admin").text
 
 
-def test_add_critique_by_hand(client: TestClient) -> None:
-    client.post("/admin/add", data={"url": "https://site/dune", "source": "Site", "kind": "text",
-                                    "title": "Dune, reviewed", "film": "dune-2021"})
-    assert "Dune, reviewed" in client.get("/film/dune-2021").text
-    page = client.get("/u/someone").text  # the RSS now gives the film its title and poster
-    assert "Dune, reviewed" in page and 'src="https://a.ltrbxd.com/dune.jpg"' in page
-
-
 def test_cross_site_post_is_refused(client: TestClient) -> None:
-    r = client.post("/admin/fetch", headers={"origin": "https://evil.example"})
-    assert r.status_code == 403
+    assert client.post("/admin/fetch", headers={"origin": "https://evil.example"}).status_code == 403
 
 
 def test_admin_hidden_when_off(tmp_path: Path) -> None:
-    app = create_app(tmp_path / "t.db", FIX.parent.parent / "sources.toml", admin=False, refresh=False)
+    app = create_app(tmp_path / "t.db", FIX.parent.parent / "sources.toml", admin=False, refresh=False, query=fake())
     with TestClient(app, headers={"origin": HOST}) as c:
         assert c.get("/admin").status_code == 404
         assert c.post("/admin/fetch").status_code == 404
@@ -117,14 +147,7 @@ def test_blocked_profile_still_shows_diary(client: TestClient, monkeypatch: pyte
 
 
 def test_pages_render_and_send_csp(client: TestClient) -> None:
-    for path in ("/", "/sources", "/admin", "/healthz", "/static/style.css"):
-        r = client.get(path)
-        assert r.status_code == 200, path
+    client.post("/admin/fetch")
+    for path in ("/", "/sources", "/admin", "/admin?source=Pod", "/healthz", "/static/style.css"):
+        assert client.get(path).status_code == 200, path
     assert "default-src 'none'" in client.get("/").headers["content-security-policy"]
-
-
-def test_film_slug() -> None:
-    assert film_slug("https://letterboxd.com/film/dune-2021/") == "dune-2021"
-    assert film_slug("https://letterboxd.com/dave/film/dune-2021/3/") == "dune-2021"
-    assert film_slug("dune-2021") == "dune-2021"
-    assert film_slug("<script>") is None

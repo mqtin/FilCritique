@@ -4,12 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from filcritique import feeds, letterboxd
+from fakewikidata import fake
+from filcritique import extract, feeds, letterboxd, linker, wikidata
 from filcritique.db import Store
-from filcritique.matching import match
-from filcritique.models import Critique, Film, Kind, Source
+from filcritique.models import About, Claim, Critique, Film, Kind, Person, Rule, Source
+from filcritique.resolve import pick_film, resolve, same_person
+from filcritique.wikidata import FilmRecord
 
 FIX = Path(__file__).parent / "fixtures"
+SOURCES = {s.name: s for s in feeds.load_sources(Path(__file__).parent.parent / "sources.toml")}
 PODCAST = Source("Pod", Kind.PODCAST, "https://pod.example.com/rss")
 YOUTUBE = Source("Tube", Kind.VIDEO, "https://www.youtube.com/feeds/videos.xml?channel_id=UC1")
 
@@ -24,15 +27,15 @@ def test_rss_gives_diary_entries_and_skips_lists() -> None:
     entries = letterboxd.parse_rss(fixture("letterboxd_rss.xml"))
     assert [e.film.slug for e in entries] == ["dune-2021", "secrets-lies"]
     dune = entries[0]
-    assert dune.film == Film("dune-2021", "Dune", 2021, 438631, "https://a.ltrbxd.com/dune.jpg")
+    assert dune.film == Film("lb:dune-2021", "Dune", 2021, "dune-2021", 438631, "https://a.ltrbxd.com/dune.jpg")
     assert (dune.watched, dune.rating, dune.liked, dune.rewatch) == ("2026-12-12", 4.5, True, True)
     assert entries[1].film.title == "Secrets & Lies" and entries[1].rating is None
 
 
 def test_favourites_only_from_their_section() -> None:
     films = letterboxd.parse_favourites(fixture("letterboxd_profile.html"))
-    assert films == [Film("high-and-low", "High and Low", 1963), Film("burning-2018", "Burning", 2018),
-                     Film("secrets-lies", "Secrets & Lies", 1996)]
+    assert [(f.slug, f.title, f.year) for f in films] == [
+        ("high-and-low", "High and Low", 1963), ("burning-2018", "Burning", 2018), ("secrets-lies", "Secrets & Lies", 1996)]
 
 
 def test_watchlist_stops_at_empty_page() -> None:
@@ -42,101 +45,219 @@ def test_watchlist_stops_at_empty_page() -> None:
     assert [f.slug for f in films] == ["high-and-low", "burning-2018", "secrets-lies", "rocky-ii"]
 
 
-# feeds
+# feeds: metadata only
 
-def test_podcast_feed_falls_back_to_enclosure_and_strips_html() -> None:
+def test_podcast_feed_keeps_episode_notes() -> None:
     items = feeds.parse_feed(fixture("podcast.xml"), PODCAST)
     assert items[0].url == "https://cdn.example.com/ep120.mp3"
     assert items[0].published == "2026-12-08"
     assert items[0].summary == "We discuss Burning , and also mention High and Low."
-    assert items[1].url == "https://pod.example.com/119" and items[1].kind is Kind.PODCAST
+
+
+def test_text_feed_never_keeps_the_text() -> None:
+    text = Source("Blog", Kind.TEXT, "https://b/rss")
+    item = feeds.parse_feed(fixture("podcast.xml"), text)[0]
+    assert item.summary == ""  # a text's feed description is the start of the article
 
 
 def test_youtube_atom_feed() -> None:
     [video] = feeds.parse_feed(fixture("youtube.xml"), YOUTUBE)
     assert video.url == "https://www.youtube.com/watch?v=abc123"
     assert (video.title, video.published, video.kind) == ("Why High and Low is a perfect film", "2026-11-30", Kind.VIDEO)
-    assert video.summary == "Kurosawa's 1963 thriller."
 
 
-def test_load_sources(tmp_path: Path) -> None:
+def test_wordpress_reads_titles_and_categories_not_content() -> None:
+    source = Source("RV", Kind.TEXT, "https://rv.example", format="wordpress")
+    pages = {"https://rv.example/wp-json/wp/v2/categories?per_page=100&page=1&_fields=id,name": fixture("wp_categories.json"),
+             "https://rv.example/wp-json/wp/v2/posts?per_page=50&page=1&_fields=date,link,title,categories":
+                 fixture("wp_posts.json")}
+    [batch] = list(feeds.wordpress_pages(source, pages=None, fetch=pages.__getitem__))
+    assert batch[0].title == "« Burning » de Lee Chang-dong : Bouquet volcanique"
+    assert batch[0].categories == ["Critique"] and batch[0].published == "2026-12-09"
+    assert batch[1].title == "Interview d’Akira Kurosawa : « La porte »"
+
+
+def test_sources_file_rules_compile() -> None:
+    assert {"La Gêne occasionnée", "Microciné", "Le Rayon Vert"} <= set(SOURCES)
+
+
+def test_bad_rule_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "s.toml"
-    path.write_text('[[source]]\nname = "A"\nkind = "video"\nfeed = "https://x"\n', encoding="utf-8")
-    assert feeds.load_sources(path) == [Source("A", Kind.VIDEO, "https://x")]
-    path.write_text('[[source]]\nname = "A"\nkind = "radio"\nfeed = "https://x"\n', encoding="utf-8")
-    with pytest.raises(ValueError):
+    path.write_text('[[source]]\nname="A"\nkind="text"\nfeed="https://x"\n[[source.rule]]\nfield="title"\npattern="(?P<x>.+)"\n',
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match="no \\(\\?P<film>"):
         feeds.load_sources(path)
 
 
-def test_example_sources_file_parses() -> None:
-    feeds.load_sources(Path(__file__).parent.parent / "sources.toml")
+# extraction: the real rules of sources.toml on real titles
+
+def claims_of(source: str, title: str, description: str = "", published: str = "2026-01-01") -> list[str]:
+    critique = Critique("u", source, SOURCES[source].kind, title, published, description)
+    return [str(c) for c in extract.claims(critique, SOURCES[source])]
 
 
-# matching
-
-def crit(title: str, summary: str = "") -> Critique:
-    return Critique("https://x/1", "S", Kind.TEXT, title, summary=summary)
-
-
-@pytest.mark.parametrize("title, film, expected", [
-    ("Review: Burning", Film("burning-2018", "Burning", 2018), "auto"),
-    ("Spoilers: SECRETS AND LIES revisited", Film("secrets-lies", "Secrets & Lies", 1996), "auto"),
-    ("Amélie, twenty years on", Film("amelie", "Amelie", 2001), "auto"),
-    ("Godfather Part II is better", Film("the-godfather-part-ii", "The Godfather Part II", 1974), "auto"),
-    ("Burningham's new novel", Film("burning-2018", "Burning", 2018), None),
-    ("Her", Film("her", "Her", 2013), "auto"),
-    ("Ep. 119 - Her", Film("her", "Her", 2013), "auto"),
-    ("Her (2013)", Film("her", "Her", 2013), "auto"),
-    ("Why we love her", Film("her", "Her", 2013), None),  # one word inside a sentence
-    ("The FECK Awards Will Return in 2027", Film("the-return", "The Return", 2003), None),
-    ("Dune review", Film("dune-2021", "Dune", 2021), "auto"),
-    ("Why “Dune” works", Film("dune-2021", "Dune", 2021), "auto"),
-    ("Up next: our picks", Film("up", "Up", 2009), None),
-    ("Spider-Man: No Way Home review", Film("spider-man-no-way-home", "Spider-Man: No Way Home", 2021), "auto"),
+@pytest.mark.parametrize("title, description, expected", [
+    ("Episode 80 : Mickey 17", 'Critique cinéma par François Bégaudeau du film "Mickey 17" de Bong Joon-ho. Dans les années…',
+     ["film Mickey 17 (Bong Joon-ho)"]),
+    ("Episode 5 : Joker", "", ["film Joker"]),
+    ("Episode 44 : Les Passagers de la nuit / Il buco", "", ["film Les Passagers de la nuit", "film Il buco"]),
 ])
-def test_title_match(title: str, film: Film, expected: str | None) -> None:
-    assert match(crit(title), film) == expected
+def test_gene_occasionnee_rules(title: str, description: str, expected: list[str]) -> None:
+    assert claims_of("La Gêne occasionnée", title, description) == expected
 
 
-def test_summary_only_is_a_mention() -> None:
-    assert match(crit("Ep. 120", "we also talk about High and Low"), Film("high-and-low", "High and Low", 1963)) == "mention"
+def test_gene_occasionnee_skips_books() -> None:
+    c = Critique("u", "La Gêne occasionnée", Kind.PODCAST, "Episode 77 : Bristol",
+                 summary='Critique littéraire par François Bégaudeau du roman "Bristol" de Jean Echenoz.')
+    assert extract.skipped(c, SOURCES["La Gêne occasionnée"])
 
 
-# store
+@pytest.mark.parametrize("title, expected", [
+    ("Annette (Leos Carax) feat. Judith Langendorff", ["film Annette (Leos Carax)"]),
+    ("Les Bonnes intentions - Ep. 4 - White dog (Samuel Fuller)", ["film White dog (Samuel Fuller)"]),
+    ("TVB 19 - Merci d'être venu (Alain Cavalier) & Paper Tiger (James Gray)",
+     ["film Merci d'être venu (Alain Cavalier)", "film Paper Tiger (James Gray)"]),
+    ("Sam Raimi feat. Nico Prat", ["director Sam Raimi"]),
+    ("Fellini / Pasolini feat. Anne-Violaine Houcke", ["director Fellini", "director Pasolini"]),
+    ("EN SALLES - Mikio Naruse feat. Emmanuel Atlan", ["director Mikio Naruse"]),
+    ("Mehdi Benallal, cinéaste", ["director Mehdi Benallal"]),
+    ("Céline Rouzet, cinéaste (140 km à l'ouest du paradis)",
+     ["director Céline Rouzet", "film 140 km à l'ouest du paradis (Céline Rouzet)"]),
+    ("#12 Cycle Hong Sangsoo - Ha Ha Ha feat. Jérémy Quicke", ["film Ha Ha Ha (Hong Sangsoo)"]),
+    ("Fabio Frizzi, compositeur", []),
+    ("Trump, l’IA et le cinéma : quel avenir pour l’humain ? feat. David da Silva", []),
+])
+def test_microcine_rules(title: str, expected: list[str]) -> None:
+    assert claims_of("Microciné", title) == expected
 
-def test_matcher_never_overrides_manual_choices() -> None:
+
+def test_microcine_chapters() -> None:
+    description = ("00:00:15 Introduction et présentation des intervenants 00:01:32 Les Braves (Coward) de Lukas Dhont "
+                   "00:30:27 15/18 de Cédric Kahn 02:06:26 Conclusion et générique")
+    assert claims_of("Microciné", "La Bande des 4 - L'Arabe / Gabin / Coward / 15/18", description) == [
+        "film Les Braves (Lukas Dhont)", "film 15/18 (Cédric Kahn)"]
+
+
+@pytest.mark.parametrize("title, expected", [
+    ("« Eruption » de Pete Ohs : Bouquet volcanique", ["film Eruption (Pete Ohs)"]),
+    ("« Tardes de soledad » d’Albert Serra : La vie ne pèse rien", ["film Tardes de soledad (Albert Serra)"]),
+    ("« On vous croit » de Charlotte Devillers et Arnaud Dufeys : Les gueules de l’emploi",
+     ["film On vous croit (Charlotte Devillers et Arnaud Dufeys)"]),
+    ("Interview d’Albert Serra : « La porte d’entrée, c’est l’organicité »", ["director Albert Serra"]),
+    ("Entretien avec Claude Schmitz pour « Sainte-Marie-aux-Mines »",
+     ["film Sainte-Marie-aux-Mines (Claude Schmitz)", "director Claude Schmitz"]),
+    ("Que faire des chefs-d’œuvre supposément misogynes de l’histoire du cinéma ?", []),
+    ("« Tenet » : La croix de Christopher Nolan", ["film Tenet"]),
+    ("À partir de « Monsieur Verdoux » : Une trinité de l’obscénité", ["film Monsieur Verdoux"]),
+    ("« Anomalisa » & « Her » : Le chant des sirènes contemporaines", ["film Anomalisa", "film Her"]),
+    ("« L’Heure de la sortie » : Interview avec Sébastien Marnier", ["film L’Heure de la sortie (Sébastien Marnier)"]),
+    ("Être au monde dans le cinéma d’Abdellatif Kechiche : De la lutte des classes", ["director Abdellatif Kechiche"]),
+    ("« Advenir » ou les secrets enfouis du cinéma de M. Night Shyamalan", ["film Advenir", "director M. Night Shyamalan"]),
+    ("Jean-Luc Godard : Révolution dans la révolution", ["director Jean-Luc Godard"]),
+    ("« Au Poste ! » de Quentin Dupieux : L’insupportable Présent", ["film Au Poste ! (Quentin Dupieux)"]),
+])
+def test_rayon_vert_rules(title: str, expected: list[str]) -> None:
+    assert claims_of("Le Rayon Vert", title) == expected
+
+
+def test_default_rules_for_sources_without_any() -> None:
+    plain = Source("Blog", Kind.TEXT, "https://b")
+
+    def names(title: str) -> list[str]:
+        return [str(c) for c in extract.claims(Critique("u", "Blog", Kind.TEXT, title), plain)]
+    assert names("« Burning » de Lee Chang-dong : la colère") == ["film Burning (Lee Chang-dong)"]
+    assert names("Review: Her (2013)") == ["film Her (2013)"]
+    assert names("Why we love her") == []
+
+
+# Wikidata spellings and decisions
+
+def test_variants() -> None:
+    assert "À son image" in wikidata.variants("A son image")
+    assert "Avatar : La voie de l'eau" in wikidata.variants("Avatar. La voie de l’eau")
+    assert "Spider-Man: Brand New Day" in wikidata.variants("Spider-Man : Brand New Day")
+    assert {"Les Braves", "Coward"} <= set(wikidata.variants("Les Braves (Coward)"))
+    assert "Pacifiction" in wikidata.search_forms("Pacifiction - Tourment sur les îles")
+    assert "Down by Law" in wikidata.variants("Down By Law")
+
+
+def test_same_person() -> None:
+    assert same_person("Bong Joon-ho", "Bong Joon Ho")
+    assert same_person("Fuller", "Samuel Fuller")
+    assert same_person("S. Baker", "Sean Baker")
+    assert same_person("Julia Ducourneau", "Julia Ducournau")  # a typo in the critique's title
+    assert not same_person("Sean Penn", "Sean Baker")
+
+
+def rec(qid: str, label: str, year: int, director: str, links: int = 5) -> FilmRecord:
+    return FilmRecord(qid, label, year, directors=[Person("Q" + director, director)], sitelinks=links, labels={label})
+
+
+def test_pick_film_rules() -> None:
+    fuller, quebec = rec("Q1", "White Dog", 1982, "Samuel Fuller", 30), rec("Q2", "White Dog", 2022, "Anaïs B", 4)
+    assert pick_film(Claim(About.FILM, "White dog", "Samuel Fuller"), [quebec, fuller], fuzzy=False) is fuller
+    assert pick_film(Claim(About.FILM, "White dog", "Someone Else"), [quebec, fuller], fuzzy=False) is None
+    assert pick_film(Claim(About.FILM, "White dog", year=2022), [quebec, fuller], fuzzy=False) is quebec
+    assert pick_film(Claim(About.FILM, "White dog", published=2023), [quebec, fuller], fuzzy=False) is quebec
+    # no hint: the far better known one; two alike: nobody decides
+    assert pick_film(Claim(About.FILM, "White dog"), [quebec, fuller], fuzzy=False) is fuller
+    assert pick_film(Claim(About.FILM, "White dog"), [quebec, rec("Q3", "White Dog", 1990, "X", 5)], fuzzy=False) is None
+
+
+def test_resolve_against_fake_wikidata() -> None:
+    claims = [Claim(About.FILM, "White dog", "Samuel Fuller"), Claim(About.FILM, "Ha Ha Ha", "Hong Sangsoo"),
+              Claim(About.DIRECTOR, "Koji Wakamatsu"), Claim(About.DIRECTOR, "Mehdi Benallal"),
+              Claim(About.FILM, "Joker", published=2019), Claim(About.FILM, "Nothing like it")]
+    results = resolve(claims, fake())
+    assert [r.film.qid if r.film else r.person.qid if r.person else None for r in results] == [
+        "Q105", "Q104", "Q6", "Q10", "Q110", None]
+
+
+# store and linker
+
+def test_link_pipeline_and_manual_choices() -> None:
     store = Store(":memory:")
-    film = Film("burning-2018", "Burning", 2018)
-    store.upsert_film(film)
-    store.upsert_film(Film("other", "Other"))
-    c = crit("Review: Burning")
-    store.add_critique(c)
-    store.auto_link([film], [c])
-    assert [m for _, m in store.critiques_for("burning-2018")] == ["auto"]
+    source = Source("RV", Kind.TEXT, "https://rv", rules=(
+        Rule("title", r"«\s*(?P<film>[^»]+?)\s*»\s*de\s*(?P<director>[^:]+?)\s*:"),
+        Rule("title", r"^Portrait de (?P<person>[^:]+?)\s*:")))
+    a = Critique("https://rv/a", "RV", Kind.TEXT, "« Burning » de Lee Chang-dong : la colère", "2018-09-01")
+    b = Critique("https://rv/b", "RV", Kind.TEXT, "Portrait de Lee Chang-dong : poète", "2020-01-01")
+    for c in (a, b):
+        store.add_critique(c)
+    query = fake()
+    report = linker.link(store, [source], store.critiques(), query)
+    assert report.linked == 2
+    assert [c.url for c in store.critiques_about_film("Q100")] == ["https://rv/a"]
+    assert [c.url for c in store.critiques_about_person("Q1")] == ["https://rv/b"]
+    burning = store.film("Q100")
+    assert burning is not None and [p.name for p in burning.directors] == ["Lee Chang-dong"]
 
-    store.set_link(c.url, "burning-2018", "rejected")
-    store.auto_link([film], [c])
-    assert store.critiques_for("burning-2018") == []
+    store.link_film(a.url, "Q100", "rejected")  # a person said no: relinking keeps it out
+    asked = len(query.queries)
+    linker.link(store, [source], store.critiques(), query)
+    assert store.critiques_about_film("Q100") == []
+    assert len(query.queries) == asked  # Wikidata's answers are cached
 
-    store.set_link(c.url, "other", "manual")
-    assert [m for _, m in store.critiques_for("other")] == ["manual"]
 
-
-def test_stale_auto_link_is_dropped() -> None:
+def test_identify_letterboxd_films_and_merge() -> None:
     store = Store(":memory:")
-    film = Film("burning-2018", "Burning", 2018)
-    store.upsert_film(film)
-    c = crit("Review: Burning")
-    store.add_critique(c)
-    store.auto_link([film], [c])
-    c.title = "Review: something else"
-    store.add_critique(c)
-    store.auto_link([film], [c])
-    assert store.critiques_for("burning-2018") == []
+    store.upsert_film(Film("lb:mickey-17", "Mickey 17", 2025, "mickey-17", poster="p.jpg"))
+    store.add_critique(Critique("https://x", "S", Kind.TEXT, "t"))
+    store.link_film("https://x", "lb:mickey-17", "manual")
+    films = linker.identify_films(store, [Film("lb:mickey-17", "Mickey 17", 2025, "mickey-17", 696506, "p.jpg"),
+                                          Film("lb:unknown", "Unknown", 2026, "unknown")], fake())
+    assert [f.id for f in films] == ["Q102", "lb:unknown"]
+    assert films[0].poster == "p.jpg" and [p.name for p in films[0].directors] == ["Bong Joon-ho"]
+    assert [c.url for c in store.critiques_about_film("Q102")] == ["https://x"]  # the link moved with it
+    assert store.film("lb:mickey-17") is None
 
 
-def test_upsert_keeps_real_title_over_slug_placeholder() -> None:
+def test_references_typed_in_curation() -> None:
     store = Store(":memory:")
-    store.upsert_film(Film("burning-2018", "Burning", 2018, 491584))
-    store.upsert_film(Film("burning-2018", "burning-2018"))
-    assert store.film("burning-2018") == Film("burning-2018", "Burning", 2018, 491584)
+    query = fake()
+    assert linker.film_for_reference(store, "https://letterboxd.com/film/burning-2018/", query).id == "Q100"
+    assert linker.film_for_reference(store, "Q103", query).title == "Her"
+    assert linker.film_for_reference(store, "not-on-wikidata", query).id == "lb:not-on-wikidata"
+    assert linker.person_for_reference(store, "Hong Sangsoo", query).qid == "Q5"
+    with pytest.raises(linker.ReferenceError):
+        linker.film_for_reference(store, "<script>", query)

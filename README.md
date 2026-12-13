@@ -1,9 +1,9 @@
 # FilCritique
 
 A website that collects film critiques (articles, podcast episodes, videos) from the
-critics you like, links each one to the film(s) it discusses, and shows them for a
-Letterboxd member: give a username, see their recent films, favourites and watchlist,
-each with its critiques.
+critics you like and links each one to what it is about: **a film**, or **a director**
+(and so all of their films). Give a Letterboxd username, see their recent films,
+watchlist and favourites, each with its critiques.
 
 ## Run it locally
 
@@ -13,42 +13,72 @@ python -m venv .venv
 .venv/Scripts/python -m filcritique                       # http://127.0.0.1:8000, curation pages on
 ```
 
-Python 3.11+. Data lives in `data/filcritique.db` (SQLite, not committed).
+Python 3.11+. Data lives in `data/filcritique.db` (SQLite, not committed). A fresh
+database is empty: fill it with `python -m filcritique.tools backfill "<source>"` for
+each source (below), or wait for the 6-hourly refresh (latest items only).
 
 ## Pages
 
 | Path | What |
 |---|---|
-| `/` | Username form, latest critiques linked to a film |
-| `/u/<username>` | The member's recently watched films (RSS, ~50), favourites, watchlist (`?watchlist=N` pages), each with its critiques |
-| `/film/<slug>` | Every critique of a film (slug = Letterboxd's, e.g. `dune-2021`) |
+| `/` | Username form, latest linked critiques |
+| `/u/<username>` | Recently watched (RSS, ~50), watchlist (`?watchlist=N` pages), favourites: each film with the critiques about it and about its director |
+| `/film/<id>` | A film (Wikidata id, or `lb:<letterboxd slug>`) |
+| `/director/<Wikidata id>` | Critiques about a director, and their films that have critiques |
 | `/sources` | The critics read, with counts |
-| `/admin` | Curation, only when `FILCRITIQUE_ADMIN=1`: fetch now, link the critiques the matcher could not place, ignore what is not a critique, add a critique by hand |
+| `/admin` | Curation, only when `FILCRITIQUE_ADMIN=1` (see below) |
 
-## Sources
+## How critiques are linked: metadata only
 
-List the critics in `sources.toml`, one `[[source]]` each, with `name`, `kind`
-(`text`, `podcast` or `video`) and an RSS/Atom `feed`. A YouTube channel's feed is
-`https://www.youtube.com/feeds/videos.xml?channel_id=UC...`. The site reads every feed
-at start-up and every 6 hours. Feeds only carry recent items: add older critiques by hand
-on `/admin`.
+A critique is **never read**: no article text, no audio, no video. Only what the source
+publishes about it: title, date, categories and, for podcasts and videos, the episode
+notes. (A text's feed description is usually the start of the article, so it is not kept.)
 
-## How it works
+```
+metadata ──rules (sources.toml)──▶ claims ──Wikidata──▶ links to a film / a director
+```
 
-- `filcritique/web.py`: FastAPI, pages rendered on the server from `templates/`, no JavaScript.
-  Strict CSP (only Letterboxd's image host is allowed besides the site itself); POSTs must come from the site's own pages.
-- `letterboxd.py`: Letterboxd has no open API. The member RSS feed is reliable (and
-  gives TMDB ids and posters). The profile and watchlist HTML are best effort:
-  Letterboxd's bot protection sometimes answers 403, and the page then says that part
-  could not be read. Results are cached 15 minutes per member.
-- `matching.py`: a film named in a critique's title is linked; one named only in its
-  summary is shown as "mentioned in passing". A one-word title also needs the year,
-  quotes, or to stand alone in a part of the title (`Review: Dune`). Matching runs
-  against the films the site knows, i.e. the films of the members looked up so far.
-  Manual links and "Not about this film" always win over the matcher.
-- `db.py`: SQLite, tables `films`, `critiques`, `links` (method `manual`, `auto`, `mention` or `rejected`).
-- Design: the "mletz cubist" design system (paper, ink, hard shadows, Archivo). Markers:
-  red square = text, ochre triangle = podcast, blue circle = video.
+1. **Rules.** Each source has regular expressions over its metadata, with named groups:
+   `film` (+ `director`, `year`) or `person`. E.g. Le Rayon Vert's titles are
+   `« Film » de Réalisateur : …`; La Gêne occasionnée's notes say `du film "X" de Y.`;
+   Microciné's titles are `Réalisateur feat. Invité` or `Film (Réalisateur)`. A source
+   without rules gets generic ones (`extract.py`). Items matching a source's `skip`
+   patterns (book reviews) are ignored.
+2. **Wikidata** (`wikidata.py`, SPARQL, no key) turns claims into films and people:
+   exact titles first (several spellings: case, apostrophes, `À`/`A`, ` : `), then
+   Wikidata's fuzzy search. `resolve.py` decides: the named director must match; else
+   the named year; else a single film with that title; else the one released in the two
+   years before the critique; else one clearly better known (3× the Wikipedia articles).
+   Otherwise nobody guesses: the critique waits in the curation queue with the candidates.
+   Answers are cached (`claim_cache`); "not found" is asked again after a week.
+3. **Letterboxd films** (slug, TMDB id) are matched to Wikidata the same way, which
+   gives their directors: that is how a critique about a director reaches their films.
+
+Link methods: `auto`, `manual` (a person said so, wins over everything), `rejected`
+(a person removed it; automatic linking never brings it back).
+
+## Curation (`/admin`)
+
+The queue lists critiques with no link, per source, showing what the metadata named and
+Wikidata's candidates as one-click buttons. Or link by hand to a film (Letterboxd address,
+slug, Wikidata id) or a director (Wikidata id or name); ignore what is not a critique;
+add a critique that is in no feed. On every film and director, "Not about this…" removes a
+wrong link for good.
+
+## Tools: `python -m filcritique.tools <command>`
+
+| Command | What for |
+|---|---|
+| `find "<podcast name / YouTube address / site>"` | Find a new source's feed (Apple Podcasts directory, YouTube channel id, RSS links, WordPress API) |
+| `try "<source>" [--resolve] [--archive] [--only-missing]` | Write or fix a source's rules: shows what they extract and what Wikidata makes of it. Saves nothing |
+| `backfill "<source>" [--details]` | Store a source's whole archive: WordPress, every YouTube video (yt-dlp; `--details` adds dates and descriptions, slow) |
+| `fetch` | What the site does every 6 hours |
+| `relink [--source X] [--fresh]` | Extract and look up everything again, after changing rules |
+| `stats [-v]` | Per source: how many critiques are linked; what waits and why |
+
+**Adding a source:** `find` → add a `[[source]]` to `sources.toml` → `try --resolve
+--only-missing` and adjust its rules until what is left is really not about a film or a
+director → `backfill` → add a test case for its title formats in `tests/test_filcritique.py`.
 
 ## Configuration
 
@@ -57,7 +87,8 @@ on `/admin`.
 | `FILCRITIQUE_DB` | `data/filcritique.db` | SQLite file |
 | `FILCRITIQUE_SOURCES` | `sources.toml` | sources file |
 | `FILCRITIQUE_ADMIN` | off (on with `python -m filcritique`) | `1` turns on `/admin`. In production put `/admin` behind Cloudflare Access |
-| `FILCRITIQUE_REFRESH` | `1` | `0` stops the 6-hourly feed reading |
+| `FILCRITIQUE_REFRESH` | `1` | `0` stops the 6-hourly refresh |
+| `FILCRITIQUE_CONTACT` | none | An email or URL added to the User-Agent sent to Wikidata, as Wikimedia asks; without it the client counts as "unidentified" and gets lower limits |
 
 ## Deploying
 
@@ -68,12 +99,15 @@ database in `/data`). It is not deployed yet; the home server checklist
 ## Development
 
 ```sh
-.venv/Scripts/python -m pytest
+.venv/Scripts/python -m pytest        # offline: Wikidata is faked (tests/fakewikidata.py)
 .venv/Scripts/python -m mypy filcritique tests
 ```
 
-## Next ideas
+## Known limits, next steps
 
-- Find films a critique discusses with an LLM, from its text or transcript, instead of title matching.
-- Read a Letterboxd data export (ZIP of CSVs) when the HTML pages are blocked.
-- Edit the sources from `/admin` instead of `sources.toml`.
+- **Films not on Wikidata yet** (recent or small releases: about one in five of Le Rayon
+  Vert's new reviews) wait for curation. TMDB has them, with directors; it needs a free
+  API key. With one, it would be the next resolver after Wikidata.
+- **Letterboxd's HTML pages** (favourites, watchlist) are often refused (403); the RSS
+  feed works. A Letterboxd data export (ZIP of CSVs) would be a reliable alternative.
+- YouTube feeds hold only the latest 15 videos: run `backfill` once per channel.

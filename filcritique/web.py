@@ -1,8 +1,8 @@
 """The FilCritique website (FastAPI, pages rendered on the server, no JavaScript).
 
-Public pages: home, a Letterboxd member's films with their critiques, a film, the sources.
-Curation pages under /admin exist only when FILCRITIQUE_ADMIN=1; in production they
-must sit behind Cloudflare Access.
+Public pages: home, a Letterboxd member's films with their critiques (about the film,
+and about its director), a film, a director, the sources. Curation pages under /admin
+exist only when FILCRITIQUE_ADMIN=1; in production they must sit behind Cloudflare Access.
 """
 from __future__ import annotations
 
@@ -20,16 +20,14 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import feeds, http, service
+from . import feeds, http, linker, service, wikidata
 from .db import Store
-from .models import Critique, Film, Kind, Source
+from .models import About, Critique, Kind, Source
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 REFRESH_SECONDS = 6 * 3600
 USERNAME = re.compile(r"^[A-Za-z0-9_]{1,40}$")
-_FILM_URL = re.compile(r"letterboxd\.com/(?:[^/]+/)?film/([^/?#]+)")
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 CSP = ("default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https://a.ltrbxd.com; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -37,27 +35,22 @@ CSP = ("default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' ht
 log = logging.getLogger(__name__)
 
 
-def film_slug(arg: str) -> str | None:
-    """A slug (``dune-2021``) or any Letterboxd film URL, else None."""
-    m = _FILM_URL.search(arg)
-    slug = (m.group(1) if m else arg.strip().strip("/")).lower()
-    return slug if _SLUG.match(slug) else None
-
-
 def create_app(db_path: Path | str | None = None, sources_path: Path | None = None,
-               admin: bool | None = None, refresh: bool | None = None) -> FastAPI:
+               admin: bool | None = None, refresh: bool | None = None,
+               query: wikidata.Query | None = None) -> FastAPI:
     db_path = db_path or os.environ.get("FILCRITIQUE_DB") or ROOT / "data" / "filcritique.db"
     sources_path = sources_path or Path(os.environ.get("FILCRITIQUE_SOURCES") or ROOT / "sources.toml")
     admin = os.environ.get("FILCRITIQUE_ADMIN") == "1" if admin is None else admin
     refresh = os.environ.get("FILCRITIQUE_REFRESH", "1") == "1" if refresh is None else refresh
+    ask: wikidata.Query = query or (lambda q: wikidata.sparql(q))  # late-bound, so tests can replace it
 
     def load_sources() -> list[Source]:
         return feeds.load_sources(sources_path)
 
-    def refresh_now() -> list[service.FeedResult]:
+    def refresh_now() -> service.RefreshResult:
         store = Store(db_path)
         try:
-            return service.refresh_feeds(store, load_sources())
+            return service.refresh(store, load_sources(), ask)
         finally:
             store.close()
 
@@ -68,7 +61,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
                 try:
                     await asyncio.to_thread(refresh_now)
                 except Exception:  # keep the site up whatever a feed does
-                    log.exception("feed refresh failed")
+                    log.exception("refresh failed")
                 await asyncio.sleep(REFRESH_SECONDS)
         task = asyncio.create_task(loop()) if refresh else None
         yield
@@ -106,6 +99,13 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
     def page(request: Request, name: str, status: int = 200, **context: object) -> HTMLResponse:
         return templates.TemplateResponse(request, name, context, status_code=status)
 
+    def admin_page(request: Request, store: Store, source: str | None = None,
+                   result: service.RefreshResult | None = None) -> HTMLResponse:
+        queue = [(c, [(claim, store.claim_candidates(claim)) for claim in claims])
+                 for c, claims in store.unlinked(60, source or None)]
+        return page(request, "admin.html", queue=queue, sources=load_sources(), source=source or "",
+                    counts=store.source_counts(), result=result)
+
     def back(request: Request, fallback: str = "/admin") -> RedirectResponse:
         referer = urlparse(request.headers.get("referer", ""))
         target = referer.path + (f"?{referer.query}" if referer.query else "") if referer.path else fallback
@@ -133,7 +133,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         if not USERNAME.match(username):
             return page(request, "error.html", 404, message=f"“{username}” is not a Letterboxd username.")
         try:
-            sections = service.member_report(store, username, max(0, min(watchlist, 5)))
+            sections = service.member_report(store, username, max(0, min(watchlist, 5)), ask)
         except http.FetchError as e:
             missing = "HTTP 404" in str(e)
             return page(request, "error.html", 404 if missing else 502,
@@ -141,12 +141,21 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
                         else "Letterboxd did not answer. Try again in a minute.")
         return page(request, "member.html", username=username, sections=sections, watchlist=watchlist)
 
-    @app.get("/film/{slug}", response_class=HTMLResponse)
-    def film(request: Request, slug: str, store: Store = Depends(get_store)) -> HTMLResponse:
-        found = store.film(slug)
+    @app.get("/film/{film_id}", response_class=HTMLResponse)
+    def film(request: Request, film_id: str, store: Store = Depends(get_store)) -> HTMLResponse:
+        found = store.film(film_id) or store.film_by_slug(film_id)
         if found is None:
             return page(request, "error.html", 404, message="No critique for this film yet.")
-        return page(request, "film.html", film=found, critiques=store.critiques_for(slug))
+        return page(request, "film.html", e=service.entry(store, found))
+
+    @app.get("/director/{qid}", response_class=HTMLResponse)
+    def director(request: Request, qid: str, store: Store = Depends(get_store)) -> HTMLResponse:
+        person = store.person(qid)
+        if person is None:
+            return page(request, "error.html", 404, message="No critique about this director yet.")
+        films = [service.entry(store, f) for f in store.films_by(qid)]
+        return page(request, "director.html", person=person, critiques=store.critiques_about_person(qid),
+                    films=[e for e in films if e.about_film])
 
     @app.get("/sources", response_class=HTMLResponse)
     def sources(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
@@ -155,53 +164,67 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
     # curation (admin only)
 
     @app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(need_admin)])
-    def admin_page(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
-        return page(request, "admin.html", queue=store.unlinked(50), sources=load_sources(), results=None)
+    def admin_home(request: Request, source: str = "", store: Store = Depends(get_store)) -> HTMLResponse:
+        return admin_page(request, store, source)
 
     @app.post("/admin/fetch", response_class=HTMLResponse, dependencies=[Depends(need_admin)])
     def admin_fetch(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
-        results = service.refresh_feeds(store, load_sources())
-        return page(request, "admin.html", queue=store.unlinked(50), sources=load_sources(), results=results)
+        return admin_page(request, store, result=service.refresh(store, load_sources(), ask))
 
-    def _link(store: Store, critique_url: str, film_arg: str, method: str) -> None:
-        slug = film_slug(film_arg)
-        if slug is None:
-            raise HTTPException(400, f"not a film: {film_arg}")
-        if store.critique(critique_url) is None:
+    @app.post("/admin/relink", response_class=HTMLResponse, dependencies=[Depends(need_admin)])
+    def admin_relink(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
+        report = linker.link(store, load_sources(), store.critiques(), ask)
+        return admin_page(request, store, result=service.RefreshResult([], report))
+
+    def _link(store: Store, url: str, about: str, ref: str, method: str) -> None:
+        if store.critique(url) is None:
             raise HTTPException(404, "unknown critique")
-        if store.film(slug) is None:
-            store.upsert_film(Film(slug, slug))  # title filled in when a Letterboxd page shows it
-        store.set_link(critique_url, slug, method)
+        try:
+            if about == About.DIRECTOR.value:
+                store.link_person(url, linker.person_for_reference(store, ref, ask).qid, method)
+            else:
+                store.link_film(url, linker.film_for_reference(store, ref, ask).id, method)
+        except (linker.ReferenceError, wikidata.WikidataError) as e:
+            raise HTTPException(400, str(e))
+        store.commit()
 
     @app.post("/admin/link", dependencies=[Depends(need_admin)])
-    def admin_link(request: Request, url: str = Form(...), film: str = Form(...),
+    def admin_link(request: Request, url: str = Form(...), about: str = Form("film"), ref: str = Form(...),
                    store: Store = Depends(get_store)) -> RedirectResponse:
-        for one in filter(None, (f.strip() for f in film.split(","))):
-            _link(store, url, one, "manual")
+        for one in filter(None, (r.strip() for r in ref.split(","))):
+            _link(store, url, about, one, "manual")
         return back(request)
 
     @app.post("/admin/unlink", dependencies=[Depends(need_admin)])
-    def admin_unlink(request: Request, url: str = Form(...), film: str = Form(...),
+    def admin_unlink(request: Request, url: str = Form(...), about: str = Form("film"), ref: str = Form(...),
                      store: Store = Depends(get_store)) -> RedirectResponse:
-        _link(store, url, film, "rejected")
+        if about == About.DIRECTOR.value:
+            store.link_person(url, ref, "rejected")
+        else:
+            store.link_film(url, ref, "rejected")
+        store.commit()
         return back(request)
 
     @app.post("/admin/ignore", dependencies=[Depends(need_admin)])
     def admin_ignore(request: Request, url: str = Form(...), store: Store = Depends(get_store)) -> RedirectResponse:
         store.ignore(url)
+        store.commit()
         return back(request)
 
     @app.post("/admin/add", dependencies=[Depends(need_admin)])
     def admin_add(request: Request, url: str = Form(...), source: str = Form(...), kind: str = Form(...),
-                  title: str = Form(""), date: str = Form(""), film: str = Form(""),
+                  title: str = Form(""), date: str = Form(""), film: str = Form(""), director: str = Form(""),
                   store: Store = Depends(get_store)) -> RedirectResponse:
         if urlparse(url).scheme not in ("http", "https"):
             raise HTTPException(400, "the critique needs an http(s) address")
         if kind not in {k.value for k in Kind}:
             raise HTTPException(400, f"unknown kind {kind}")
         store.add_critique(Critique(url, source.strip(), Kind(kind), title.strip() or url, date.strip()))
-        for one in filter(None, (f.strip() for f in film.split(","))):
-            _link(store, url, one, "manual")
+        store.set_claims(url, [])  # linked by hand: the extractor leaves it alone
+        for about, refs in ((About.FILM.value, film), (About.DIRECTOR.value, director)):
+            for one in filter(None, (r.strip() for r in refs.split(","))):
+                _link(store, url, about, one, "manual")
+        store.commit()
         return back(request)
 
     return app

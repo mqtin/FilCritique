@@ -3,7 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 FILCRITIQUE_DB=/data/filcritique.db
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir $(grep -v -e '^#' -e '^$' -e pytest -e httpx -e mypy -e types- requirements.txt | cut -d'#' -f1)
+RUN pip install --no-cache-dir $(grep -v -e '^#' -e '^$' -e pytest -e httpx -e mypy -e types- -e yt-dlp requirements.txt | cut -d'#' -f1)
 COPY filcritique/ filcritique/
 COPY sources.toml .
 USER 1000:1000

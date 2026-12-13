@@ -1,12 +1,107 @@
 # The critics FilCritique reads. One [[source]] table each:
-#   name  how the source is shown (unique)
-#   kind  text, podcast or video
-#   feed  an RSS or Atom feed URL:
-#         - blog / magazine: its RSS feed (often /feed/ or /rss)
-#         - podcast: the podcast's RSS feed (Apple Podcasts pages link to it)
-#         - YouTube channel: https://www.youtube.com/feeds/videos.xml?channel_id=UC...
 #
-# [[source]]
-# name = "My favourite critic"
-# kind = "video"
-# feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCxxxxxxxxxxxxxxxxxxxxxx"
+#   name        how the source is shown (unique)
+#   kind        text, podcast or video
+#   feed        RSS/Atom URL; for format = "wordpress", the site's address
+#   format      "rss" (default; RSS 2.0 and Atom) or "wordpress" (the site's REST API:
+#               for sites whose RSS is broken, and it serves the whole archive)
+#   site        the source's home page (shown on /sources)
+#   channel_id  YouTube channel id (UC...), to backfill every video, not just the 15 in the feed
+#   fields      metadata kept: title, description, categories. Default: all three for podcasts
+#               and videos (the episode notes are the publisher's metadata), title and
+#               categories for texts (a text's feed description is the start of the article).
+#   skip        regular expressions over title + description: items that are not about cinema
+#
+#   [[source.rule]]  how the metadata names what the critique is about: a regular expression
+#       field   title, description or categories
+#       pattern named groups: (?P<film>…) with optional (?P<director>…) and (?P<year>…),
+#               or (?P<person>…) for a critique about a director (several names: "A et B", "A / B")
+#   A source with no rule uses the defaults in filcritique/extract.py (« Film » de X, Film (X)…).
+#
+# Find a feed:        python -m filcritique.tools find "<name, YouTube or site address>"
+# Try rules, no save: python -m filcritique.tools try "<source name>"
+# Everything else:    python -m filcritique.tools --help
+
+[[source]]
+name = "La Gêne occasionnée"
+kind = "podcast"
+feed = "https://feeds.soundcloud.com/users/soundcloud:users:710287063/sounds.rss"
+skip = ['Critique littéraire', 'du roman ']
+# "Critique cinéma par François Bégaudeau du film "Mickey 17" de Bong Joon-ho. …"
+[[source.rule]]
+field = "description"
+pattern = '''du film\s*[«"“]\s*(?P<film>[^»"”]+?)\s*[»"”]\s*(?:de|d['’])\s*(?P<director>[^.]+?)\.'''
+# "Episode 80 : Mickey 17" (when the description says nothing)
+[[source.rule]]
+field = "title"
+pattern = '''^[ÉE]pisode\s+\d+\s*:\s*(?P<film>.+)$'''
+
+[[source]]
+name = "Microciné"
+kind = "video"
+feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCu2OdmkYa7PE1hbe8VYnRmQ"
+site = "https://www.youtube.com/channel/UCu2OdmkYa7PE1hbe8VYnRmQ"
+channel_id = "UCu2OdmkYa7PE1hbe8VYnRmQ"
+# "Annette (Leos Carax) feat. …", "TVB 19 - Merci d'être venu (Alain Cavalier) & Paper Tiger (James Gray)"
+[[source.rule]]
+field = "title"
+pattern = '''(?:^|\s[-–|/&]\s|:\s)(?P<film>(?:(?!\s[-–]\s)[^()|:/&@#]){2,80}?)\s*\((?P<director>[A-ZÀ-Þ][^()0-9#@]+?)\)'''
+# "Sam Raimi feat. Nico Prat", "EN SALLES - Mikio Naruse feat. …", "Fellini / Pasolini feat. …"
+[[source.rule]]
+field = "title"
+pattern = '''^(?:[A-ZÀ-Þ ]{3,}\s[-–]\s)?(?P<person>(?:(?!\s[-–]\s)[^,(@:#«»"])+?)\s+feat\b'''
+# "Mehdi Benallal, cinéaste"
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<person>[^,]+?),\s*(?:cinéaste|réalisat(?:eur|rice)|filmmaker)\b'''
+# "Céline Rouzet, cinéaste (140 km à l'ouest du paradis)"
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<director>[^,]+?),\s*cinéaste\s*\((?P<film>[^)]+)\)'''
+# "#12 Cycle Hong Sangsoo - Ha Ha Ha feat. …"
+[[source.rule]]
+field = "title"
+pattern = '''Cycle\s+(?P<director>[^-–]+?)\s*[-–]\s*(?P<film>[^-–]+?)\s+feat\b'''
+# chapters in the description: "00:01:32 Les Braves (Coward) de Lukas Dhont"
+[[source.rule]]
+field = "description"
+pattern = '''\d{1,2}:\d\d(?::\d\d)?\s+(?P<film>(?:(?!\d{1,2}:\d\d)[^()])+?)(?:\s*\([^)]*\))?\s+(?:de|d['’])\s*(?P<director>[A-ZÀ-Þ][^\d]+?)(?=\s+\d{1,2}:\d\d|$)'''
+
+[[source]]
+name = "Le Rayon Vert"
+kind = "text"
+feed = "https://www.rayonvertcinema.org"
+format = "wordpress"
+site = "https://www.rayonvertcinema.org"
+# "« Eruption » de Pete Ohs : Bouquet volcanique", "« Tardes de soledad » d’Albert Serra : …"
+[[source.rule]]
+field = "title"
+pattern = '''«\s*(?P<film>[^»]+?)\s*»\s*(?:de|d['’])\s*(?P<director>[^:«»]+?)\s*(?::|$)'''
+# "Entretien avec Claude Schmitz pour « Sainte-Marie-aux-Mines »"
+[[source.rule]]
+field = "title"
+pattern = '''(?:Interview|Entretien)\s+(?:d['’]\s*|de\s+|avec\s+)(?P<director>[^:«»,]+?)\s+pour\s*«\s*(?P<film>[^»]+?)\s*»'''
+# "Interview d’Albert Serra : « … »", "Entretien avec Claude Schmitz pour …"
+[[source.rule]]
+field = "title"
+pattern = '''^(?:Interview|Entretien)\s+(?:d['’]\s*|de\s+|avec\s+)(?P<person>[^:«»,]+?)\s*(?::|\s+pour\b|$)'''
+# older titles name the film alone: "« Tenet » : La croix de Christopher Nolan", "À partir de « Monsieur Verdoux » : …"
+[[source.rule]]
+field = "title"
+pattern = '''^(?:À partir de\s+)?«\s*(?P<film>[^»]+?)\s*»(?=\s*(?::|,|&|ou\b|$))'''
+# "« Anomalisa » & « Her » : Le chant des sirènes contemporaines"
+[[source.rule]]
+field = "title"
+pattern = '''^«[^»]+»\s*(?:&|et)\s*«\s*(?P<film>[^»]+?)\s*»'''
+# "« L’Heure de la sortie » : Interview avec Sébastien Marnier"
+[[source.rule]]
+field = "title"
+pattern = '''^«\s*(?P<film>[^»]+?)\s*»\s*:\s*(?:Interview|Entretien)\s+(?:d['’]\s*|de\s+|avec\s+)(?P<director>[^:,]+?)\s*$'''
+# essays on a director: "Être au monde dans le cinéma d’Abdellatif Kechiche", "… du cinéma de M. Night Shyamalan"
+[[source.rule]]
+field = "title"
+pattern = '''(?:cinéma|films?|œuvre|oeuvre)\s+(?:de\s+|d['’])(?P<person>[A-ZÀ-Þ][\w.'’-]*(?:\s+[A-ZÀ-Þ][\w.'’-]*){0,3})'''
+# "Jean-Luc Godard : Révolution dans la révolution"
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<person>[A-ZÀ-Þ][\w.'’-]+(?:\s+[A-ZÀ-Þ][\w.'’-]+){1,3})\s*:'''

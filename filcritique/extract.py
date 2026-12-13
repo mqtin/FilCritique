@@ -1,0 +1,75 @@
+"""Turn a critique's metadata into claims: "about film X (by Y)", "about director Z".
+
+Each source can give its own rules in sources.toml (a regular expression per metadata
+field, with named groups); a source without rules gets DEFAULT_RULES, which read the
+common ways titles name a film: « Film » de X, "Film" by X, Film (X), Film (1999).
+Only metadata is read (see feeds.py): never the critique itself.
+"""
+from __future__ import annotations
+
+import re
+
+from .models import About, Claim, Critique, Rule, Source
+
+UPPER = "A-ZÀ-ÖØ-Þ"
+DEFAULT_RULES = (
+    Rule("title", r"[«“\"]\s*(?P<film>[^»”\"]{1,100}?)\s*[»”\"]\s*(?:de|d['’]|by|par)\s*"
+                  rf"(?P<director>[{UPPER}][^:;|()«»“”\"]+?)\s*(?=[:;|(]|$)"),
+    Rule("title", rf"(?:^|[-–|:/]\s)(?P<film>[^()\-–|:/&«»]{{1,80}}?)\s*\((?P<director>[{UPPER}][^()0-9#]+?)"
+                  r"(?:,\s*(?P<year>\d{4}))?\)"),
+    Rule("title", r"(?:^|[-–|:/]\s)(?P<film>[^()\-–|:/&«»]{1,80}?)\s*\((?P<year>(?:19|20)\d\d)\)"),
+)
+_SPLIT_FILMS = re.compile(r"\s+/\s+")  # "Les Passagers de la nuit / Il buco" (not "15/18")
+_SPLIT_PEOPLE = re.compile(r"\s+(?:et|and|&)\s+|\s*/\s*|\s*,\s*")
+_TRAILING = re.compile(r"[\s,;:@\-–]+$")  # a title may end with ! ? . ("Au poste !", "K.O.")
+_LEADING = re.compile(r"^[\s@#\-–:]+")
+
+
+def clean(text: str) -> str:
+    text = text.replace(" ", " ").replace(" ", " ")
+    return _LEADING.sub("", _TRAILING.sub("", " ".join(text.split())))
+
+
+def split_people(text: str) -> list[str]:
+    """``Charlotte Devillers et Arnaud Dufeys`` → both names."""
+    return [n for n in (clean(p) for p in _SPLIT_PEOPLE.split(text)) if n]
+
+
+def _field_values(critique: Critique, field: str) -> list[str]:
+    if field == "title":
+        return [critique.title]
+    if field == "description":
+        return [critique.summary] if critique.summary else []
+    return list(critique.categories)
+
+
+def skipped(critique: Critique, source: Source) -> bool:
+    """The source says items like this one are not about cinema (a book review, say)."""
+    text = f"{critique.title}\n{critique.summary}"
+    return any(re.search(p, text) for p in source.skip)
+
+
+def claims(critique: Critique, source: Source) -> list[Claim]:
+    found: list[Claim] = []
+    published = int(critique.published[:4]) if critique.published[:4].isdigit() else None
+    for rule in source.rules or DEFAULT_RULES:
+        pattern = re.compile(rule.pattern)
+        for value in _field_values(critique, rule.field):
+            for m in pattern.finditer(value):
+                groups = {k: v for k, v in m.groupdict().items() if v}
+                if "film" in groups:
+                    name = clean(groups["film"])
+                    year = int(groups["year"]) if groups.get("year", "").isdigit() else None
+                    names = [n for n in (clean(x) for x in _SPLIT_FILMS.split(name)) if n]
+                    director = clean(groups.get("director", "")) if len(names) == 1 else ""
+                    found.extend(Claim(About.FILM, n, director, year, published) for n in names)
+                if "person" in groups:
+                    found.extend(Claim(About.DIRECTOR, n) for n in split_people(groups["person"]))
+    unique: list[Claim] = []
+    for claim in found:  # the same film from two rules or fields: keep the most precise
+        same = [c for c in unique if c.about is claim.about and c.name.lower() == claim.name.lower()]
+        if not same:
+            unique.append(claim)
+        elif claim.director and not same[0].director:
+            unique[unique.index(same[0])] = claim
+    return unique

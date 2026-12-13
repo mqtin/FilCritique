@@ -40,7 +40,8 @@ def parse_rss(xml: str) -> list[DiaryEntry]:
         tmdb = _text(item, "tmdb:movieId")
         rating = _text(item, "letterboxd:memberRating")
         poster = _IMG.search(item.findtext("description") or "")
-        film = Film(match.group(1), title, int(year) if year else None, int(tmdb) if tmdb else None,
+        slug = match.group(1)
+        film = Film(f"lb:{slug}", title, int(year) if year else None, slug, int(tmdb) if tmdb else None,
                     html.unescape(poster.group(1)) if poster else "")
         entries.append(DiaryEntry(
             film=film,
@@ -62,7 +63,7 @@ def parse_posters(page: str) -> list[Film]:
         seen.add(slug)
         name = html.unescape(name)
         m = _NAME_YEAR.match(name)
-        films.append(Film(slug, m.group(1), int(m.group(2))) if m else Film(slug, name))
+        films.append(Film(f"lb:{slug}", m.group(1), int(m.group(2)), slug) if m else Film(f"lb:{slug}", name, slug=slug))
     return films
 
 

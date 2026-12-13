@@ -15,20 +15,19 @@
 {{ {"text": "Text", "podcast": "Podcast", "video": "Video"}[kind.value] }}
 {%- endmacro %}
 
-{% macro critique_item(critique, method="", film=None) -%}
+{# unlink: (about, ref) the curation "remove" button undoes, e.g. ("film", film.id) #}
+{% macro critique_item(critique, unlink=None) -%}
 <li class="critique">
   {{ marker(critique.kind) }}
   <div>
     <a class="critique-title" href="{{ critique.url }}" rel="noopener" target="_blank">{{ critique.title }}</a>
-    <div class="meta">
-      {{ kind_label(critique.kind) }} · {{ critique.source }}{% if critique.published %} · {{ critique.published }}{% endif %}
-      {%- if method == "mention" %} · <span class="mention">mentioned in passing</span>{% endif %}
-    </div>
-    {% if admin and film %}
+    <div class="meta">{{ kind_label(critique.kind) }} · {{ critique.source }}{% if critique.published %} · {{ critique.published }}{% endif %}</div>
+    {% if admin and unlink %}
     <form class="inline" method="post" action="/admin/unlink">
       <input type="hidden" name="url" value="{{ critique.url }}">
-      <input type="hidden" name="film" value="{{ film.slug }}">
-      <button class="small-btn" type="submit">Not about this film</button>
+      <input type="hidden" name="about" value="{{ unlink[0] }}">
+      <input type="hidden" name="ref" value="{{ unlink[1] }}">
+      <button class="small-btn" type="submit">{{ "Not about this film" if unlink[0] == "film" else "Not about this director" }}</button>
     </form>
     {% endif %}
   </div>
@@ -40,15 +39,29 @@
 {%- else %}<div class="{{ cls }} poster-blank" aria-hidden="true"><span>{{ film.display_title[:1] }}</span></div>{% endif %}
 {%- endmacro %}
 
-{% macro film_card(entry) -%}
+{% macro directors(film) -%}
+{% if film.directors %}<span class="by">by {% for p in film.directors %}<a href="/director/{{ p.qid }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+{%- endmacro %}
+
+{# e: service.Entry #}
+{% macro critiques_of(e) -%}
+{% if e.about_film %}
+<h4 class="about-label">About the film</h4>
+<ul class="critiques">{% for c in e.about_film %}{{ critique_item(c, ("film", e.film.id)) }}{% endfor %}</ul>
+{% endif %}
+{% for person, cs in e.about_directors %}
+<h4 class="about-label">About its director, <a href="/director/{{ person.qid }}">{{ person.name }}</a></h4>
+<ul class="critiques">{% for c in cs %}{{ critique_item(c, ("director", person.qid)) }}{% endfor %}</ul>
+{% endfor %}
+{%- endmacro %}
+
+{% macro film_card(e) -%}
 <article class="card film">
-  {{ poster(entry.film) }}
+  {{ poster(e.film) }}
   <div class="film-body">
-    <h3><a href="/film/{{ entry.film.slug }}">{{ entry.film.display_title }}</a>{% if entry.film.year %} <span class="year">{{ entry.film.year }}</span>{% endif %}</h3>
-    {% if entry.note %}<p class="note">{{ entry.note }}</p>{% endif %}
-    <ul class="critiques">
-      {% for critique, method in entry.critiques %}{{ critique_item(critique, method, entry.film) }}{% endfor %}
-    </ul>
+    <h3><a href="/film/{{ e.film.id }}">{{ e.film.display_title }}</a>{% if e.film.year %} <span class="year">{{ e.film.year }}</span>{% endif %}</h3>
+    <p class="note">{{ directors(e.film) }}{% if e.note %}{% if e.film.directors %} · {% endif %}{{ e.note }}{% endif %}</p>
+    {{ critiques_of(e) }}
   </div>
 </article>
 {%- endmacro %}

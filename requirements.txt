@@ -4,6 +4,9 @@ jinja2>=3.1
 python-multipart>=0.0.18   # HTML forms
 requests>=2.31
 
+# tools (python -m filcritique.tools backfill on YouTube channels); not needed by the site
+yt-dlp>=2026.1
+
 # development
 pytest>=8.0
 httpx2                     # FastAPI's TestClient

@@ -1,26 +1,44 @@
-"""SQLite store: films, critiques, and the links between them.
+"""SQLite store: films, directors, critiques, and two kinds of links.
 
-A link's method says how it was made: ``manual`` (you said so), ``auto`` (title
-match), ``mention`` (summary match) or ``rejected`` (you unlinked it, so the
-matcher must not bring it back).
+- ``film_links``: the critique is about this work.
+- ``person_links``: the critique is about this director (so it shows on all their films).
+
+A link's method: ``manual`` (a person said so), ``auto`` (from the metadata, via
+Wikidata) or ``rejected`` (a person removed it; automatic linking won't bring it back).
+``claim_cache`` remembers what Wikidata answered for each claim, so a refresh only asks
+about new ones (and retries the unanswered ones after a week).
 """
 from __future__ import annotations
 
+import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import matching
-from .models import Critique, Film, Kind
+from .models import About, Claim, Critique, Film, Kind, Person
 
+SCHEMA_VERSION = "2"
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS films (
-    slug TEXT PRIMARY KEY,
+    id TEXT PRIMARY KEY,            -- Wikidata id, or lb:<slug>
     title TEXT NOT NULL,
     year INTEGER,
+    slug TEXT NOT NULL DEFAULT '',  -- Letterboxd
     tmdb_id INTEGER,
-    poster TEXT NOT NULL DEFAULT ''
+    poster TEXT NOT NULL DEFAULT '',
+    checked TEXT NOT NULL DEFAULT ''  -- when Wikidata was last asked about it (lb: films)
 );
+CREATE INDEX IF NOT EXISTS films_by_slug ON films(slug);
+CREATE INDEX IF NOT EXISTS films_by_tmdb ON films(tmdb_id);
+CREATE TABLE IF NOT EXISTS people (qid TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS film_directors (
+    film_id TEXT NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    person_qid TEXT NOT NULL REFERENCES people(qid),
+    PRIMARY KEY (film_id, person_qid)
+);
+CREATE INDEX IF NOT EXISTS directors_by_person ON film_directors(person_qid);
 CREATE TABLE IF NOT EXISTS critiques (
     url TEXT PRIMARY KEY,
     source TEXT NOT NULL,
@@ -28,39 +46,81 @@ CREATE TABLE IF NOT EXISTS critiques (
     title TEXT NOT NULL,
     published TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
-    ignored INTEGER NOT NULL DEFAULT 0  -- not a critique (news, a list): kept out of the queue
+    categories TEXT NOT NULL DEFAULT '[]',
+    claims TEXT NOT NULL DEFAULT '[]',     -- what the metadata says it is about
+    processed INTEGER NOT NULL DEFAULT 0,  -- claims extracted and looked up
+    ignored TEXT NOT NULL DEFAULT ''       -- why it is not a critique ('' = it is one)
 );
-CREATE TABLE IF NOT EXISTS links (
-    critique_url TEXT NOT NULL REFERENCES critiques(url),
-    film_slug TEXT NOT NULL REFERENCES films(slug),
-    method TEXT NOT NULL CHECK (method IN ('manual', 'auto', 'mention', 'rejected')),
-    PRIMARY KEY (critique_url, film_slug)
+CREATE TABLE IF NOT EXISTS film_links (
+    critique_url TEXT NOT NULL REFERENCES critiques(url) ON DELETE CASCADE,
+    film_id TEXT NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    method TEXT NOT NULL CHECK (method IN ('manual', 'auto', 'rejected')),
+    PRIMARY KEY (critique_url, film_id)
 );
-CREATE INDEX IF NOT EXISTS links_by_film ON links(film_slug);
+CREATE INDEX IF NOT EXISTS film_links_by_film ON film_links(film_id);
+CREATE TABLE IF NOT EXISTS person_links (
+    critique_url TEXT NOT NULL REFERENCES critiques(url) ON DELETE CASCADE,
+    person_qid TEXT NOT NULL REFERENCES people(qid),
+    method TEXT NOT NULL CHECK (method IN ('manual', 'auto', 'rejected')),
+    PRIMARY KEY (critique_url, person_qid)
+);
+CREATE INDEX IF NOT EXISTS person_links_by_person ON person_links(person_qid);
+CREATE TABLE IF NOT EXISTS claim_cache (
+    key TEXT PRIMARY KEY,
+    film_id TEXT NOT NULL DEFAULT '',
+    person_qid TEXT NOT NULL DEFAULT '',
+    candidates TEXT NOT NULL DEFAULT '[]',  -- [[id, label], ...] when no decision was made
+    checked TEXT NOT NULL
+);
 """
 
-SHOWN = ("manual", "auto", "mention")
-_SHOWN_SQL = "('manual', 'auto', 'mention')"
+SHOWN = "('manual', 'auto')"
+RECHECK_AFTER = timedelta(days=7)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def claim_key(claim: Claim) -> str:
+    return json.dumps([claim.about.value, claim.name.lower(), claim.director.lower(), claim.year, claim.published],
+                      ensure_ascii=False)
+
+
+def claims_to_json(claims: list[Claim]) -> str:
+    return json.dumps([[c.about.value, c.name, c.director, c.year, c.published] for c in claims], ensure_ascii=False)
+
+
+def claims_from_json(text: str) -> list[Claim]:
+    return [Claim(About(a), n, d, y, p) for a, n, d, y, p in json.loads(text)]
 
 
 class Store:
     def __init__(self, path: Path | str) -> None:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.executescript(SCHEMA)
-        self._migrate()
+        if str(path) != ":memory:":
+            self.conn.execute("PRAGMA journal_mode = WAL")  # pages keep reading while a refresh writes
+        self._upgrade()
 
-    def _migrate(self) -> None:
-        """Columns added after the first release."""
-        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(critiques)")}
-        if "ignored" not in columns:
-            self.conn.execute("ALTER TABLE critiques ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0")
-        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(films)")}
-        if "poster" not in columns:
-            self.conn.execute("ALTER TABLE films ADD COLUMN poster TEXT NOT NULL DEFAULT ''")
+    def _upgrade(self) -> None:
+        tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        version = None
+        if "meta" in tables:
+            row = self.conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+            version = row[0] if row else None
+        if tables and version != SCHEMA_VERSION:
+            # version 1 (slug-keyed films, one link table) only ever held test data: start over
+            self.conn.execute("PRAGMA foreign_keys = OFF")
+            for table in tables - {"sqlite_sequence"}:
+                self.conn.execute(f'DROP TABLE "{table}"')
+            self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.executescript(SCHEMA)
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
+        self.conn.commit()
 
     def close(self) -> None:
         self.conn.commit()
@@ -69,123 +129,230 @@ class Store:
     def commit(self) -> None:
         self.conn.commit()
 
-    # films
+    # films and people
 
-    @staticmethod
-    def _film(row: sqlite3.Row) -> Film:
-        return Film(row["slug"], row["title"], row["year"], row["tmdb_id"], row["poster"])
+    def _film(self, row: sqlite3.Row) -> Film:
+        directors = [Person(r["qid"], r["name"]) for r in self.conn.execute(
+            """SELECT p.qid, p.name FROM film_directors fd JOIN people p ON p.qid = fd.person_qid
+               WHERE fd.film_id = ? ORDER BY p.name""", (row["id"],))]
+        return Film(row["id"], row["title"], row["year"], row["slug"], row["tmdb_id"], row["poster"], directors)
 
-    def upsert_film(self, film: Film) -> None:
-        """Insert, or fill in what an earlier, sparser record lacked."""
-        self.conn.execute(
-            """INSERT INTO films (slug, title, year, tmdb_id, poster) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(slug) DO UPDATE SET
-                 title = CASE WHEN excluded.title != excluded.slug THEN excluded.title ELSE films.title END,
-                 year = COALESCE(excluded.year, films.year),
-                 tmdb_id = COALESCE(excluded.tmdb_id, films.tmdb_id),
-                 poster = CASE WHEN excluded.poster != '' THEN excluded.poster ELSE films.poster END""",
-            (film.slug, film.title, film.year, film.tmdb_id, film.poster),
-        )
-
-    def film(self, slug: str) -> Film | None:
-        row = self.conn.execute("SELECT * FROM films WHERE slug = ?", (slug,)).fetchone()
+    def film(self, film_id: str) -> Film | None:
+        row = self.conn.execute("SELECT * FROM films WHERE id = ?", (film_id,)).fetchone()
         return self._film(row) if row else None
 
-    def films(self) -> list[Film]:
-        return [self._film(r) for r in self.conn.execute("SELECT * FROM films")]
+    def film_by_slug(self, slug: str) -> Film | None:
+        row = self.conn.execute(  # the Wikidata record first
+            "SELECT * FROM films WHERE slug = ? ORDER BY id LIKE 'lb:%'", (slug,)).fetchone()
+        return self._film(row) if row else None
+
+    def film_by_tmdb(self, tmdb_id: int) -> Film | None:
+        row = self.conn.execute(
+            "SELECT * FROM films WHERE tmdb_id = ? ORDER BY id LIKE 'lb:%'", (tmdb_id,)).fetchone()
+        return self._film(row) if row else None
+
+    def upsert_film(self, film: Film, keep_title: bool = False) -> None:
+        """Insert, or fill in what an earlier, sparser record lacked. Directors are replaced
+        when the new record has some. ``keep_title``: an existing title wins."""
+        self.conn.execute(
+            """INSERT INTO films (id, title, year, slug, tmdb_id, poster) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                 title = CASE WHEN ? OR excluded.title = excluded.slug THEN films.title ELSE excluded.title END,
+                 year = COALESCE(excluded.year, films.year),
+                 slug = CASE WHEN excluded.slug != '' THEN excluded.slug ELSE films.slug END,
+                 tmdb_id = COALESCE(excluded.tmdb_id, films.tmdb_id),
+                 poster = CASE WHEN excluded.poster != '' THEN excluded.poster ELSE films.poster END""",
+            (film.id, film.title, film.year, film.slug, film.tmdb_id, film.poster, keep_title),
+        )
+        if film.directors:
+            for person in film.directors:
+                self.upsert_person(person)
+            self.conn.execute("DELETE FROM film_directors WHERE film_id = ?", (film.id,))
+            self.conn.executemany("INSERT INTO film_directors (film_id, person_qid) VALUES (?, ?)",
+                                  [(film.id, p.qid) for p in film.directors])
+        if not film.id.startswith("lb:") and film.slug:
+            self.merge_film(f"lb:{film.slug}", film.id)
+
+    def merge_film(self, old_id: str, new_id: str) -> None:
+        """A Letterboxd-only film turned out to be this Wikidata film: move its links and poster."""
+        old = self.conn.execute("SELECT * FROM films WHERE id = ?", (old_id,)).fetchone()
+        if old is None or old_id == new_id:
+            return
+        self.conn.execute("UPDATE films SET poster = ? WHERE id = ? AND poster = ''", (old["poster"], new_id))
+        self.conn.execute(
+            """INSERT OR IGNORE INTO film_links (critique_url, film_id, method)
+               SELECT critique_url, ?, method FROM film_links WHERE film_id = ?""", (new_id, old_id))
+        self.conn.execute("DELETE FROM films WHERE id = ?", (old_id,))
+
+    def mark_checked(self, film_id: str) -> None:
+        self.conn.execute("UPDATE films SET checked = ? WHERE id = ?", (now(), film_id))
+
+    def needs_check(self, film_id: str) -> bool:
+        row = self.conn.execute("SELECT checked FROM films WHERE id = ?", (film_id,)).fetchone()
+        return row is None or not row["checked"] or \
+            datetime.fromisoformat(row["checked"]) < datetime.now(timezone.utc) - RECHECK_AFTER
+
+    def upsert_person(self, person: Person) -> None:
+        self.conn.execute(
+            """INSERT INTO people (qid, name) VALUES (?, ?)
+               ON CONFLICT(qid) DO UPDATE SET name = CASE WHEN excluded.name != excluded.qid
+                 THEN excluded.name ELSE people.name END""", (person.qid, person.name))
+
+    def person(self, qid: str) -> Person | None:
+        row = self.conn.execute("SELECT * FROM people WHERE qid = ?", (qid,)).fetchone()
+        return Person(row["qid"], row["name"]) if row else None
+
+    def films_by(self, qid: str) -> list[Film]:
+        rows = self.conn.execute(
+            """SELECT f.* FROM film_directors fd JOIN films f ON f.id = fd.film_id
+               WHERE fd.person_qid = ? ORDER BY f.year""", (qid,))
+        return [self._film(r) for r in rows]
 
     # critiques
 
     @staticmethod
     def _critique(row: sqlite3.Row) -> Critique:
-        return Critique(row["url"], row["source"], Kind(row["kind"]), row["title"], row["published"], row["summary"])
+        return Critique(row["url"], row["source"], Kind(row["kind"]), row["title"], row["published"],
+                        row["summary"], json.loads(row["categories"]))
 
     def add_critique(self, c: Critique) -> bool:
-        """True if it is new. A known critique keeps its links but gets the fresh text."""
-        new = self.conn.execute("SELECT 1 FROM critiques WHERE url = ?", (c.url,)).fetchone() is None
+        """True if it is new. A known critique keeps its links; changed metadata is processed again."""
+        old = self.conn.execute("SELECT title, summary, categories FROM critiques WHERE url = ?", (c.url,)).fetchone()
+        categories = json.dumps(c.categories, ensure_ascii=False)
+        if old is None:
+            self.conn.execute(
+                """INSERT INTO critiques (url, source, kind, title, published, summary, categories)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (c.url, c.source, c.kind.value, c.title, c.published, c.summary, categories))
+            return True
+        changed = (old["title"], old["summary"], old["categories"]) != (c.title, c.summary, categories)
         self.conn.execute(
-            """INSERT INTO critiques (url, source, kind, title, published, summary) VALUES (?, ?, ?, ?, ?, ?)
-               ON CONFLICT(url) DO UPDATE SET title = excluded.title, summary = excluded.summary,
-                 published = CASE WHEN excluded.published != '' THEN excluded.published ELSE critiques.published END""",
-            (c.url, c.source, c.kind.value, c.title, c.published, c.summary),
-        )
-        return new
+            """UPDATE critiques SET title = ?, summary = ?, categories = ?,
+                 published = CASE WHEN ? != '' THEN ? ELSE published END,
+                 processed = CASE WHEN ? THEN 0 ELSE processed END
+               WHERE url = ?""",
+            (c.title, c.summary, categories, c.published, c.published, changed, c.url))
+        return False
 
     def critique(self, url: str) -> Critique | None:
         row = self.conn.execute("SELECT * FROM critiques WHERE url = ?", (url,)).fetchone()
         return self._critique(row) if row else None
 
-    def critiques(self) -> list[Critique]:
-        return [self._critique(r) for r in self.conn.execute("SELECT * FROM critiques")]
+    def critiques(self, unprocessed_only: bool = False, source: str | None = None) -> list[Critique]:
+        sql = "SELECT * FROM critiques WHERE 1"
+        params: list[str] = []
+        if unprocessed_only:
+            sql += " AND NOT processed"
+        if source:
+            sql += " AND source = ?"
+            params.append(source)
+        return [self._critique(r) for r in self.conn.execute(sql + " ORDER BY published DESC", params)]
 
-    def latest_linked(self, limit: int = 20) -> list[tuple[Critique, list[Film]]]:
-        """The newest critiques that are linked to at least one film, with their films."""
+    def set_claims(self, url: str, claims: list[Claim]) -> None:
+        self.conn.execute("UPDATE critiques SET claims = ?, processed = 1 WHERE url = ?",
+                          (claims_to_json(claims), url))
+
+    def claims(self, url: str) -> list[Claim]:
+        row = self.conn.execute("SELECT claims FROM critiques WHERE url = ?", (url,)).fetchone()
+        return claims_from_json(row["claims"]) if row else []
+
+    def ignore(self, url: str, reason: str = "not a critique") -> None:
+        self.conn.execute("UPDATE critiques SET ignored = ? WHERE url = ?", (reason, url))
+
+    def latest_linked(self, limit: int = 20) -> list[tuple[Critique, list[Film], list[Person]]]:
         rows = self.conn.execute(
-            """SELECT * FROM critiques c WHERE EXISTS
-                  (SELECT 1 FROM links l WHERE l.critique_url = c.url AND l.method IN ('manual', 'auto'))
+            f"""SELECT * FROM critiques c WHERE c.ignored = '' AND (
+                  EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+                  OR EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))
                 ORDER BY c.published DESC LIMIT ?""", (limit,))
-        return [(c, self.films_for(c.url)) for c in map(self._critique, rows)]
+        return [(c, self.films_of(c.url), self.people_of(c.url)) for c in map(self._critique, rows)]
 
-    def unlinked(self, limit: int = 50) -> list[Critique]:
-        """Critiques with no film yet (mentions don't count): the curation queue."""
+    def unlinked(self, limit: int = 50, source: str | None = None) -> list[tuple[Critique, list[Claim]]]:
+        """Critiques with neither a film nor a director: the curation queue."""
         rows = self.conn.execute(
-            """SELECT * FROM critiques c WHERE NOT c.ignored AND NOT EXISTS
-                 (SELECT 1 FROM links l WHERE l.critique_url = c.url AND l.method IN ('manual', 'auto'))
-               ORDER BY c.published DESC LIMIT ?""", (limit,))
-        return [self._critique(r) for r in rows]
+            f"""SELECT * FROM critiques c WHERE c.ignored = '' AND (? IS NULL OR c.source = ?)
+                  AND NOT EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+                  AND NOT EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+                ORDER BY c.published DESC LIMIT ?""", (source, source, limit))
+        return [(self._critique(r), claims_from_json(r["claims"])) for r in rows]
 
-    def ignore(self, url: str) -> None:
-        self.conn.execute("UPDATE critiques SET ignored = 1 WHERE url = ?", (url,))
-
-    def source_counts(self) -> dict[str, tuple[int, str]]:
-        """Per source name: number of critiques, date of the newest."""
-        return {r["source"]: (r["n"], r["latest"]) for r in self.conn.execute(
-            "SELECT source, COUNT(*) n, MAX(published) latest FROM critiques WHERE NOT ignored GROUP BY source")}
+    def source_counts(self) -> dict[str, dict[str, int | str]]:
+        """Per source: critiques, how many are linked, newest date."""
+        rows = self.conn.execute(
+            f"""SELECT source, COUNT(*) n, MAX(published) latest,
+                  SUM(EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+                      OR EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))
+                    linked
+                FROM critiques c WHERE ignored = '' GROUP BY source""")
+        return {r["source"]: {"count": r["n"], "linked": r["linked"] or 0, "latest": r["latest"]} for r in rows}
 
     # links
 
-    def set_link(self, critique_url: str, film_slug: str, method: str) -> None:
-        """Manual choices (manual, rejected) override everything; the matcher never overrides them."""
-        if method in ("manual", "rejected"):
-            self.conn.execute(
-                "INSERT OR REPLACE INTO links (critique_url, film_slug, method) VALUES (?, ?, ?)",
-                (critique_url, film_slug, method))
-        else:
-            self.conn.execute(
-                """INSERT INTO links (critique_url, film_slug, method) VALUES (?, ?, ?)
-                   ON CONFLICT(critique_url, film_slug) DO UPDATE SET method = excluded.method
-                   WHERE links.method IN ('auto', 'mention')""",
-                (critique_url, film_slug, method))
+    def _set(self, table: str, column: str, url: str, target: str, method: str) -> None:
+        if method in ("manual", "rejected"):  # a person's choice overrides everything
+            self.conn.execute(f"INSERT OR REPLACE INTO {table} (critique_url, {column}, method) VALUES (?, ?, ?)",
+                              (url, target, method))
+        else:  # automatic: never over a person's choice
+            self.conn.execute(f"INSERT OR IGNORE INTO {table} (critique_url, {column}, method) VALUES (?, ?, ?)",
+                              (url, target, method))
 
-    def auto_link(self, films: Iterable[Film], critiques: Iterable[Critique]) -> int:
-        """Run the matcher over every pair; return how many matches it found."""
-        films = list(films)
-        count = 0
-        for critique in critiques:
-            for film in films:
-                method = matching.match(critique, film)
-                if method:
-                    self.set_link(critique.url, film.slug, method)
-                    count += 1
-                else:  # the matcher changed its mind (new rules, new text): drop its old link
-                    self.conn.execute(
-                        "DELETE FROM links WHERE critique_url = ? AND film_slug = ? AND method IN ('auto', 'mention')",
-                        (critique.url, film.slug))
-        return count
+    def link_film(self, url: str, film_id: str, method: str) -> None:
+        self._set("film_links", "film_id", url, film_id, method)
 
-    def critiques_for(self, film_slug: str) -> list[tuple[Critique, str]]:
-        """Linked critiques, title matches and manual links first, newest first."""
+    def link_person(self, url: str, qid: str, method: str) -> None:
+        self._set("person_links", "person_qid", url, qid, method)
+
+    def drop_auto_links(self, url: str) -> None:
+        """Before linking a critique again from scratch."""
+        self.conn.execute("DELETE FROM film_links WHERE critique_url = ? AND method = 'auto'", (url,))
+        self.conn.execute("DELETE FROM person_links WHERE critique_url = ? AND method = 'auto'", (url,))
+
+    def _critiques_where(self, table: str, column: str, value: str) -> list[Critique]:
         rows = self.conn.execute(
-            f"""SELECT c.*, l.method FROM links l JOIN critiques c ON c.url = l.critique_url
-                WHERE l.film_slug = ? AND l.method IN {_SHOWN_SQL}
-                ORDER BY l.method = 'mention', c.published DESC""",
-            (film_slug,),
-        )
-        return [(self._critique(r), r["method"]) for r in rows]
+            f"""SELECT c.* FROM {table} l JOIN critiques c ON c.url = l.critique_url
+                WHERE l.{column} = ? AND l.method IN {SHOWN} AND c.ignored = '' ORDER BY c.published DESC""",
+            (value,))
+        return [self._critique(r) for r in rows]
 
-    def films_for(self, critique_url: str) -> list[Film]:
+    def critiques_about_film(self, film_id: str) -> list[Critique]:
+        return self._critiques_where("film_links", "film_id", film_id)
+
+    def critiques_about_person(self, qid: str) -> list[Critique]:
+        return self._critiques_where("person_links", "person_qid", qid)
+
+    def films_of(self, url: str) -> list[Film]:
         rows = self.conn.execute(
-            """SELECT f.* FROM links l JOIN films f ON f.slug = l.film_slug
-               WHERE l.critique_url = ? AND l.method IN ('manual', 'auto') ORDER BY f.title""",
-            (critique_url,))
+            f"""SELECT f.* FROM film_links l JOIN films f ON f.id = l.film_id
+                WHERE l.critique_url = ? AND l.method IN {SHOWN} ORDER BY f.title""", (url,))
         return [self._film(r) for r in rows]
+
+    def people_of(self, url: str) -> list[Person]:
+        rows = self.conn.execute(
+            f"""SELECT p.* FROM person_links l JOIN people p ON p.qid = l.person_qid
+                WHERE l.critique_url = ? AND l.method IN {SHOWN} ORDER BY p.name""", (url,))
+        return [Person(r["qid"], r["name"]) for r in rows]
+
+    # what Wikidata said about each claim
+
+    def cached_claim(self, claim: Claim) -> sqlite3.Row | None:
+        """The cached answer, unless it was "no idea" and is over a week old (Wikidata grows)."""
+        row = self.conn.execute("SELECT * FROM claim_cache WHERE key = ?", (claim_key(claim),)).fetchone()
+        if row is None:
+            return None
+        if not row["film_id"] and not row["person_qid"] and \
+                datetime.fromisoformat(row["checked"]) < datetime.now(timezone.utc) - RECHECK_AFTER:
+            return None
+        return row
+
+    def cache_claim(self, claim: Claim, film_id: str = "", person_qid: str = "",
+                    candidates: Sequence[tuple[str, str]] = ()) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO claim_cache (key, film_id, person_qid, candidates, checked) VALUES (?, ?, ?, ?, ?)",
+            (claim_key(claim), film_id, person_qid, json.dumps(list(candidates), ensure_ascii=False), now()))
+
+    def claim_candidates(self, claim: Claim) -> list[tuple[str, str]]:
+        row = self.conn.execute("SELECT candidates FROM claim_cache WHERE key = ?", (claim_key(claim),)).fetchone()
+        return [tuple(c) for c in json.loads(row["candidates"])] if row else []  # type: ignore[misc]
+
+    def clear_claim_cache(self) -> None:
+        self.conn.execute("DELETE FROM claim_cache")

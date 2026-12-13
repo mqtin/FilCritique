@@ -4,35 +4,64 @@
 {% block main %}
 <section>
   <h1>Curate</h1>
-  <form method="post" action="/admin/fetch">
-    <button class="btn" type="submit">Fetch all sources now</button>
-  </form>
-  {% if results %}
+  <div class="row">
+    <form method="post" action="/admin/fetch"><button class="btn" type="submit">Fetch all sources now</button></form>
+    <form method="post" action="/admin/relink"><button class="small-btn tall" type="submit">Link everything again</button></form>
+  </div>
+  {% if result %}
   <ul class="results">
-    {% for r in results %}
+    {% for r in result.feeds %}
     <li>{{ r.source }}: {% if r.error %}<span class="error">{{ r.error }}</span>{% else %}{{ r.items }} items, {{ r.new }} new{% endif %}</li>
     {% endfor %}
+    <li>{{ result.links.critiques }} processed: {{ result.links.linked }} linked, {{ result.links.unresolved|length }} waiting,
+      {{ result.links.skipped }} skipped, {{ result.links.looked_up }} looked up on Wikidata
+      {% if result.links.error %}<span class="error">Wikidata: {{ result.links.error }}</span>{% endif %}</li>
   </ul>
   {% endif %}
+  <p class="lead">Rules, backfills and statistics: <code>python -m filcritique.tools --help</code>.</p>
 </section>
 
 <section>
-  <h2>Waiting for a film <span class="count">{{ queue|length }}</span></h2>
-  <p class="lead">Critiques the title matcher could not place. Give the film as a Letterboxd link or slug (several: separate with commas).</p>
+  <h2>Waiting for a film or a director</h2>
+  <p class="filters">
+    <a href="/admin"{% if not source %} class="current"{% endif %}>All</a>
+    {% for s in sources %}{% set c = counts.get(s.name, {"count": 0, "linked": 0}) %}
+    <a href="/admin?source={{ s.name|urlencode }}"{% if source == s.name %} class="current"{% endif %}>{{ s.name }} ({{ c.count - c.linked }})</a>
+    {% endfor %}
+  </p>
+  <p class="lead">What each item's metadata names, and what Wikidata offered. Link it to a film (Letterboxd address,
+    slug or Wikidata id) or to a director (Wikidata id or name); several: separate with commas.</p>
   <div class="stack">
-    {% for c in queue %}
+    {% for c, claims in queue %}
     <article class="card queue">
       <div class="queue-head">
         {{ marker(c.kind) }}
         <div>
           <a class="critique-title" href="{{ c.url }}" rel="noopener" target="_blank">{{ c.title }}</a>
-          <div class="meta">{{ kind_label(c.kind) }} · {{ c.source }}{% if c.published %} · {{ c.published }}{% endif %}</div>
+          <div class="meta">{{ kind_label(c.kind) }} · {{ c.source }}{% if c.published %} · {{ c.published }}{% endif %}{% if c.categories %} · {{ c.categories|join(", ") }}{% endif %}</div>
           {% if c.summary %}<p class="summary">{{ c.summary[:280] }}{% if c.summary|length > 280 %}…{% endif %}</p>{% endif %}
         </div>
       </div>
+      {% if claims %}
+      <ul class="claims">
+        {% for claim, candidates in claims %}
+        <li>The metadata names {{ claim }}{% if not candidates %}: not on Wikidata{% endif %}
+          {% for qid, label in candidates %}
+          <form class="inline" method="post" action="/admin/link">
+            <input type="hidden" name="url" value="{{ c.url }}">
+            <input type="hidden" name="about" value="{{ claim.about.value }}">
+            <input type="hidden" name="ref" value="{{ qid }}">
+            <button class="small-btn" type="submit">{{ label }}</button>
+          </form>
+          {% endfor %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="summary">No rule matched its metadata.</p>{% endif %}
       <form class="row" method="post" action="/admin/link">
         <input type="hidden" name="url" value="{{ c.url }}">
-        <input name="film" placeholder="letterboxd.com/film/… or slug" aria-label="Film for {{ c.title }}" required>
+        <select name="about" aria-label="Link to"><option value="film">Film</option><option value="director">Director</option></select>
+        <input name="ref" placeholder="letterboxd.com/film/…, Q-id or name" aria-label="Film or director for {{ c.title }}" required>
         <button class="small-btn" type="submit">Link</button>
       </form>
       <form class="inline" method="post" action="/admin/ignore">
@@ -41,14 +70,14 @@
       </form>
     </article>
     {% else %}
-    <p class="empty">Every critique has its film.</p>
+    <p class="empty">Everything is linked.</p>
     {% endfor %}
   </div>
 </section>
 
 <section>
   <h2>Add a critique by hand</h2>
-  <p class="lead">For an article or episode that is not in a feed (feeds only carry the latest items).</p>
+  <p class="lead">For an article or episode that is in no feed.</p>
   <form class="card panel" method="post" action="/admin/add">
     <label>Address <input name="url" type="url" required></label>
     <label>Title <input name="title"></label>
@@ -58,7 +87,8 @@
       <select name="kind">{% for k in Kind %}<option value="{{ k.value }}">{{ kind_label(k) }}</option>{% endfor %}</select>
     </label>
     <label>Date <input name="date" type="date"></label>
-    <label>Film(s) <input name="film" placeholder="letterboxd.com/film/… , …"></label>
+    <label>About the film(s) <input name="film" placeholder="letterboxd.com/film/… , …"></label>
+    <label>About the director(s) <input name="director" placeholder="Wikidata id or name"></label>
     <button class="btn" type="submit">Add</button>
   </form>
 </section>

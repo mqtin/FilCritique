@@ -4,16 +4,17 @@
 {% block main %}
 <section>
   <h1>Sources</h1>
-  <p class="lead">The critics FilCritique reads. New items are picked up every few hours.</p>
+  <p class="lead">The critics FilCritique reads. New items are picked up every few hours, and linked to films and
+    directors from what the source says about them (title, episode notes, categories), never from the critique itself.</p>
   {% if sources %}
   <div class="stack">
     {% for s in sources %}
-    {% set n, latest = counts.get(s.name, (0, "")) %}
+    {% set c = counts.get(s.name, {"count": 0, "linked": 0, "latest": ""}) %}
     <article class="card source">
       {{ marker(s.kind, 26) }}
       <div>
-        <h3>{{ s.name }}</h3>
-        <p class="meta">{{ kind_label(s.kind) }} · {{ n }} critique{{ "s" if n != 1 }}{% if latest %} · latest {{ latest }}{% endif %}</p>
+        <h3>{% if s.site %}<a href="{{ s.site }}" rel="noopener">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}</h3>
+        <p class="meta">{{ kind_label(s.kind) }} · {{ c.count }} critique{{ "s" if c.count != 1 }}, {{ c.linked }} linked{% if c.latest %} · latest {{ c.latest }}{% endif %}</p>
       </div>
     </article>
     {% endfor %}
