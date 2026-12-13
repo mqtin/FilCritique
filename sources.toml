@@ -45,7 +45,7 @@ channel_id = "UCu2OdmkYa7PE1hbe8VYnRmQ"
 # "Annette (Leos Carax) feat. …", "TVB 19 - Merci d'être venu (Alain Cavalier) & Paper Tiger (James Gray)"
 [[source.rule]]
 field = "title"
-pattern = '''(?:^|\s[-–|/&]\s|:\s)(?P<film>(?:(?!\s[-–]\s)[^()|:/&@#]){2,80}?)\s*\((?P<director>[A-ZÀ-Þ][^()0-9#@]+?)\)'''
+pattern = '''(?:^|\s[-–|/&]\s|:\s)(?P<film>(?![ÉE]pisode\s*\d)(?:(?!\s[-–]\s)[^()|:/&@#]){2,80}?)\s*\((?P<director>[A-ZÀ-Þ][^()0-9#@]+?)\)'''
 # "Sam Raimi feat. Nico Prat", "EN SALLES - Mikio Naruse feat. …", "Fellini / Pasolini feat. …"
 [[source.rule]]
 field = "title"
@@ -62,10 +62,19 @@ pattern = '''^(?P<director>[^,]+?),\s*cinéaste\s*\((?P<film>[^)]+)\)'''
 [[source.rule]]
 field = "title"
 pattern = '''Cycle\s+(?P<director>[^-–]+?)\s*[-–]\s*(?P<film>[^-–]+?)\s+feat\b'''
-# chapters in the description: "00:01:32 Les Braves (Coward) de Lukas Dhont"
+# chapters (the description's timestamps), one film each:
+# '"L'Argent de poche" (François Truffaut) et discussion…'
 [[source.rule]]
-field = "description"
-pattern = '''\d{1,2}:\d\d(?::\d\d)?\s+(?P<film>(?:(?!\d{1,2}:\d\d)[^()])+?)(?:\s*\([^)]*\))?\s+(?:de|d['’])\s*(?P<director>[A-ZÀ-Þ][^\d]+?)(?=\s+\d{1,2}:\d\d|$)'''
+field = "chapters"
+pattern = '''^[«"“]\s*(?P<film>[^"»”]+?)\s*[»"”]\s*\((?P<director>[A-ZÀ-Þ][^()0-9]+?)\)'''
+# "Aprile (Nanni Moretti)", "Écrire la vie : Annie Ernaux racontée par… (Claire Simon)"
+[[source.rule]]
+field = "chapters"
+pattern = '''^(?P<film>[^()"«»“”]{1,90}?)\s*\((?P<director>[A-ZÀ-Þ][^()0-9]+?)\)\s*$'''
+# "Les Braves (Coward) de Lukas Dhont", "15/18 de Cédric Kahn"
+[[source.rule]]
+field = "chapters"
+pattern = '''^(?P<film>[^()]{1,80}?)(?:\s*\([^)]*\))?\s+(?:de|d['’])\s*(?P<director>[A-ZÀ-Þ][^()0-9:]+?)$'''
 
 [[source]]
 name = "Le Rayon Vert"

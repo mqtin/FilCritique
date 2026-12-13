@@ -131,6 +131,33 @@ def test_microcine_rules(title: str, expected: list[str]) -> None:
     assert claims_of("Microciné", title) == expected
 
 
+def test_chapters_from_a_description() -> None:
+    assert extract.chapters("00:15 : Aprile (Nanni Moretti)\n1:27:07 : Digger (A. G. Iñárritu)\nAbonnez-vous !") == [
+        "Aprile (Nanni Moretti)", "Digger (A. G. Iñárritu)"]
+    assert extract.chapters("Rendez-vous à 20:30 au cinéma") == []  # one time is not a list of chapters
+
+
+def test_microcine_chapters_one_film_each() -> None:
+    description = ('00:15 : "L\'Argent de poche" (François Truffaut) et discussion autour des revendications\n'
+                   "12:25 : Écrire la vie : Annie Ernaux racontée par des lycéennes et des lycéens (Claire Simon)\n"
+                   "48:42 : Aprile (Nanni Moretti)\n1:27:07 : Digger (Alejandro Gonzales Iñárritu)")
+    assert claims_of("Microciné", "La Bande des 4 - Episode 14 (Claire Simon, Nanni Moretti, Alejandro Iñárritu)",
+                     description) == [
+        "film L'Argent de poche (François Truffaut)",
+        "film Écrire la vie : Annie Ernaux racontée par des lycéennes et des lycéens (Claire Simon)",
+        "film Aprile (Nanni Moretti)", "film Digger (Alejandro Gonzales Iñárritu)"]
+
+
+def test_poorer_listing_keeps_what_is_known() -> None:
+    store = Store(":memory:")
+    store.add_critique(Critique("https://y/1", "S", Kind.VIDEO, "T", "2024-05-01", "00:01 A (B) 00:02 C (D)"))
+    store.set_claims("https://y/1", [])
+    store.add_critique(Critique("https://y/1", "S", Kind.VIDEO, "T"))  # the channel list: title only
+    kept = store.critique("https://y/1")
+    assert kept is not None and (kept.published, kept.summary) == ("2024-05-01", "00:01 A (B) 00:02 C (D)")
+    assert store.critiques(unprocessed_only=True) == []  # nothing changed: not extracted again
+
+
 def test_microcine_chapters() -> None:
     description = ("00:00:15 Introduction et présentation des intervenants 00:01:32 Les Braves (Coward) de Lukas Dhont "
                    "00:30:27 15/18 de Cédric Kahn 02:06:26 Conclusion et générique")

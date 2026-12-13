@@ -25,7 +25,7 @@ from .models import Critique, Kind, Rule, Source
 ATOM = "{http://www.w3.org/2005/Atom}"
 MEDIA = "{http://search.yahoo.com/mrss/}"
 _TAGS = re.compile(r"<[^>]+>")
-FIELDS = ("title", "description", "categories")
+FIELDS = ("title", "description", "categories", "chapters")  # chapters: cut from the description
 
 Fetch = Callable[[str], str]
 

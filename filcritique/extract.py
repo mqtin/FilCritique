@@ -35,11 +35,26 @@ def split_people(text: str) -> list[str]:
     return [n for n in (clean(p) for p in _SPLIT_PEOPLE.split(text)) if n]
 
 
+_TIMESTAMP = re.compile(r"(?:^|(?<=\s))\(?\d{1,2}:\d\d(?::\d\d)?\)?\s*[:\-–]?\s*")
+
+
+def chapters(description: str) -> list[str]:
+    """The chapters a video's description lists, one text per timestamp, as YouTube shows them:
+    "00:15 : Aprile (Nanni Moretti) 48:42 Digger (…)" → ["Aprile (Nanni Moretti)", "Digger (…)"]."""
+    marks = list(_TIMESTAMP.finditer(description))
+    if len(marks) < 2:  # one time in a text is not a list of chapters
+        return []
+    ends = [m.start() for m in marks[1:]] + [len(description)]
+    return [text for m, end in zip(marks, ends) if (text := clean(description[m.end():end].split("\n")[0]))]
+
+
 def _field_values(critique: Critique, field: str) -> list[str]:
     if field == "title":
         return [critique.title]
     if field == "description":
         return [critique.summary] if critique.summary else []
+    if field == "chapters":
+        return chapters(critique.summary)
     return list(critique.categories)
 
 

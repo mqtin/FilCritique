@@ -221,7 +221,8 @@ class Store:
 
     def add_critique(self, c: Critique) -> bool:
         """True if it is new. A known critique keeps its links; changed metadata is processed again."""
-        old = self.conn.execute("SELECT title, summary, categories FROM critiques WHERE url = ?", (c.url,)).fetchone()
+        old = self.conn.execute("SELECT title, summary, categories, published FROM critiques WHERE url = ?",
+                                (c.url,)).fetchone()
         categories = json.dumps(c.categories, ensure_ascii=False)
         if old is None:
             self.conn.execute(
@@ -229,13 +230,16 @@ class Store:
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (c.url, c.source, c.kind.value, c.title, c.published, c.summary, categories))
             return True
-        changed = (old["title"], old["summary"], old["categories"]) != (c.title, c.summary, categories)
+        # a poorer listing (YouTube's channel list: titles only) never erases what is known
+        summary = c.summary or old["summary"]
+        published = c.published or old["published"]
+        changed = (old["title"], old["summary"], old["categories"], old["published"]) != \
+            (c.title, summary, categories, published)  # the year helps choose a film: extract again
         self.conn.execute(
-            """UPDATE critiques SET title = ?, summary = ?, categories = ?,
-                 published = CASE WHEN ? != '' THEN ? ELSE published END,
+            """UPDATE critiques SET title = ?, summary = ?, categories = ?, published = ?,
                  processed = CASE WHEN ? THEN 0 ELSE processed END
                WHERE url = ?""",
-            (c.title, c.summary, categories, c.published, c.published, changed, c.url))
+            (c.title, summary, categories, published, changed, c.url))
         return False
 
     def critique(self, url: str) -> Critique | None:

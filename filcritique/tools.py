@@ -20,6 +20,8 @@ import json
 import os
 import re
 import sys
+import time
+from collections.abc import Iterator
 from collections import Counter
 from pathlib import Path
 from urllib.parse import quote, urljoin
@@ -112,7 +114,7 @@ def _items(source: Source, archive: bool) -> list[Critique]:
     if archive and source.format == "wordpress":
         return [c for batch in feeds.wordpress_pages(source, pages=None, per_page=100) for c in batch]
     if archive and source.channel_id:
-        return youtube_videos(source, details=False)
+        return [c for batch in youtube_videos(source, details=False) for c in batch]
     return feeds.fetch_source(source)
 
 
@@ -160,35 +162,52 @@ def cmd_try(args: argparse.Namespace) -> int:
 
 # backfill
 
-def youtube_videos(source: Source, details: bool) -> list[Critique]:
-    """Every video of the channel (titles; with ``details``, dates and descriptions too: slow)."""
+YOUTUBE_PAUSE = 1.0  # seconds between two videos' details: one channel, read slowly
+
+
+def youtube_videos(source: Source, details: bool, known: set[str] = frozenset(),  # type: ignore[assignment]
+                   batch: int = 25) -> Iterator[list[Critique]]:
+    """Every video of the channel, in batches (store each one: an interruption loses little).
+
+    Without ``details``: titles only, from the channel's list (one minute for a thousand).
+    With ``details``: also each video's date and description (chapters), one request per
+    video, so slow; the videos in ``known`` (details already stored) are skipped."""
     try:
         import yt_dlp
     except ImportError:
         raise SystemExit("backfilling YouTube needs yt-dlp: pip install yt-dlp")
-    options = {"quiet": True, "extract_flat": True, "extractor_args": {"youtube": {"lang": ["fr"]}}}
+    options = {"quiet": True, "no_warnings": True, "extractor_args": {"youtube": {"lang": ["fr"]}}}
     url = f"https://www.youtube.com/channel/{source.channel_id}/videos"
-    with yt_dlp.YoutubeDL(options) as ydl:
+    with yt_dlp.YoutubeDL({**options, "extract_flat": True}) as ydl:
         listing = ydl.extract_info(url, download=False)
-    critiques = []
     entries = [e for e in listing.get("entries", []) if e.get("id")]
-    with yt_dlp.YoutubeDL({"quiet": True, "extractor_args": {"youtube": {"lang": ["fr"]}}}) as ydl:
-        for i, e in enumerate(entries):
+    if not details:
+        yield [Critique(f"https://www.youtube.com/watch?v={e['id']}", source.name, source.kind, e.get("title") or "")
+               for e in entries]
+        return
+    todo = [e for e in entries if f"https://www.youtube.com/watch?v={e['id']}" not in known]
+    print(f"  {len(entries)} videos, {len(entries) - len(todo)} already detailed, {len(todo)} to read", file=sys.stderr)
+    done: list[Critique] = []
+    with yt_dlp.YoutubeDL(options) as ydl:
+        for i, e in enumerate(todo, 1):
             link = f"https://www.youtube.com/watch?v={e['id']}"
-            published, description = "", ""
-            if details:
-                try:
-                    info = ydl.extract_info(link, download=False, process=False)
-                    d = info.get("upload_date") or ""
-                    published = f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else ""
-                    description = info.get("description") or ""
-                except Exception as err:  # one bad video should not stop the rest
-                    print(f"  {link}: {err}", file=sys.stderr)
-                if i % 25 == 0:
-                    print(f"  {i}/{len(entries)} videos read", file=sys.stderr)
-            critiques.append(Critique(link, source.name, source.kind, e.get("title") or "", published,
-                                      description[:3000] if "description" in source.kept_fields else ""))
-    return critiques
+            try:
+                info = ydl.extract_info(link, download=False, process=False)
+            except Exception as err:  # one bad video should not stop the rest
+                print(f"  {link}: {err}", file=sys.stderr)
+                continue
+            d = info.get("upload_date") or ""
+            description = info.get("description") or ""
+            done.append(Critique(link, source.name, source.kind, info.get("title") or e.get("title") or "",
+                                 f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else "",
+                                 description[:3000] if "description" in source.kept_fields else ""))
+            if len(done) >= batch:
+                print(f"  {i}/{len(todo)} videos read", file=sys.stderr)
+                yield done
+                done = []
+            time.sleep(YOUTUBE_PAUSE)
+    if done:
+        yield done
 
 
 def cmd_backfill(args: argparse.Namespace) -> int:
@@ -202,7 +221,12 @@ def cmd_backfill(args: argparse.Namespace) -> int:
                 items, new = items + i, new + n
                 print(f"  {items} posts read", file=sys.stderr)
         elif source.channel_id:
-            items, new = service.store_items(store, youtube_videos(source, details=args.details))
+            known = {c.url for c in store.critiques(source=source.name) if c.published}
+            items = new = 0
+            for videos in youtube_videos(source, details=args.details, known=known):
+                i, n = service.store_items(store, videos)
+                items, new = items + i, new + n
+                store.commit()
         else:  # podcasts: the feed usually holds every episode already
             items, new = service.store_items(store, feeds.fetch_source(source))
         store.commit()
@@ -298,7 +322,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("backfill", help="store a source's whole archive, then link it")
     p.add_argument("source")
-    p.add_argument("--details", action="store_true", help="YouTube: also each video's date and description (slow)")
+    p.add_argument("--details", action="store_true", help="YouTube: also each video's date and description, with its chapters (one request "
+                        "per video: about 2 s each; can be stopped and run again, it goes on where it was)")
     p.set_defaults(run=cmd_backfill)
 
     sub.add_parser("fetch", help="read every source, link what is new").set_defaults(run=cmd_fetch)
