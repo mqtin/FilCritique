@@ -44,24 +44,25 @@
 {%- endmacro %}
 
 {# e: service.Entry #}
-{% macro critiques_of(e) -%}
+{% macro critiques_of(e, skip_person=None) -%}
 {% if e.about_film %}
 <h4 class="about-label">About the film</h4>
 <ul class="critiques">{% for c in e.about_film %}{{ critique_item(c, ("film", e.film.id)) }}{% endfor %}</ul>
 {% endif %}
-{% for person, cs in e.about_directors %}
+{% for person, cs in e.about_directors if person.qid != skip_person %}
 <h4 class="about-label">About its director, <a href="/director/{{ person.qid }}">{{ person.name }}</a></h4>
 <ul class="critiques">{% for c in cs %}{{ critique_item(c, ("director", person.qid)) }}{% endfor %}</ul>
 {% endfor %}
 {%- endmacro %}
 
-{% macro film_card(e) -%}
+{# skip_person: on a director's page, their critiques are already above #}
+{% macro film_card(e, skip_person=None) -%}
 <article class="card film">
   {{ poster(e.film) }}
   <div class="film-body">
     <h3><a href="/film/{{ e.film.id }}">{{ e.film.display_title }}</a>{% if e.film.year %} <span class="year">{{ e.film.year }}</span>{% endif %}</h3>
     <p class="note">{{ directors(e.film) }}{% if e.note %}{% if e.film.directors %} · {% endif %}{{ e.note }}{% endif %}</p>
-    {{ critiques_of(e) }}
+    {{ critiques_of(e, skip_person) }}
   </div>
 </article>
 {%- endmacro %}

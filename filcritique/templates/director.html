@@ -13,7 +13,7 @@
 {% if films %}
 <section>
   <h2>Their films, with critiques</h2>
-  <div class="stack">{% for e in films %}{{ film_card(e) }}{% endfor %}</div>
+  <div class="stack">{% for e in films %}{{ film_card(e, person.qid) }}{% endfor %}</div>
 </section>
 {% endif %}
 {% endblock %}
