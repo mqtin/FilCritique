@@ -11,7 +11,7 @@ import contextlib
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -22,7 +22,8 @@ from fastapi.templating import Jinja2Templates
 
 from . import feeds, http, linker, service, wikidata
 from .db import Store
-from .models import About, Critique, Kind, Source
+from .models import About, Critique, Film, Kind, Source
+from .posters import PosterQueue
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -37,12 +38,19 @@ log = logging.getLogger(__name__)
 
 def create_app(db_path: Path | str | None = None, sources_path: Path | None = None,
                admin: bool | None = None, refresh: bool | None = None,
-               query: wikidata.Query | None = None) -> FastAPI:
+               query: wikidata.Query | None = None, posters: bool | None = None) -> FastAPI:
     db_path = db_path or os.environ.get("FILCRITIQUE_DB") or ROOT / "data" / "filcritique.db"
     sources_path = sources_path or Path(os.environ.get("FILCRITIQUE_SOURCES") or ROOT / "sources.toml")
     admin = os.environ.get("FILCRITIQUE_ADMIN") == "1" if admin is None else admin
     refresh = os.environ.get("FILCRITIQUE_REFRESH", "1") == "1" if refresh is None else refresh
     ask: wikidata.Query = query or (lambda q: wikidata.sparql(q))  # late-bound, so tests can replace it
+    posters = os.environ.get("FILCRITIQUE_POSTERS", "1") == "1" if posters is None else posters
+    poster_queue = PosterQueue(db_path) if posters else None
+
+    def want_posters(store: Store, films: Iterable[Film]) -> None:
+        """Missing posters of the films a page shows: read in the background, there next time."""
+        if poster_queue:
+            poster_queue.want(store.posters_wanted(f.slug for f in films if not f.poster and f.slug))
 
     def load_sources() -> list[Source]:
         return feeds.load_sources(sources_path)
@@ -122,7 +130,9 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
-        return page(request, "home.html", latest=store.latest_linked(12), source_count=len(load_sources()))
+        latest = store.latest_linked(12)
+        want_posters(store, [f for _, films, _ in latest for f in films])
+        return page(request, "home.html", latest=latest, source_count=len(load_sources()))
 
     @app.get("/member")
     def member_form(u: str = "") -> RedirectResponse:
@@ -131,24 +141,31 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         return RedirectResponse(f"/u/{m.group(1) if m else name}" if name else "/", status_code=303)
 
     @app.get("/u/{username}", response_class=HTMLResponse)
-    def member(request: Request, username: str, watchlist: int = 1,
+    def member(request: Request, username: str, tab: str = "recent", watchlist: int = 1,
                store: Store = Depends(get_store)) -> HTMLResponse:
         if not USERNAME.match(username):
             return page(request, "error.html", 404, message=f"“{username}” is not a Letterboxd username.")
-        try:
-            sections = service.member_report(store, username, max(0, min(watchlist, 5)), ask)
+        tab = "watchlist" if tab == "watchlist" else "recent"
+        watchlist = max(1, min(watchlist, 5))
+        try:  # the watchlist is read only when its tab is open
+            sections = service.member_report(store, username, watchlist if tab == "watchlist" else 0, ask)
         except http.FetchError as e:
             missing = "HTTP 404" in str(e)
             return page(request, "error.html", 404 if missing else 502,
                         message=f"No Letterboxd member called “{username}”." if missing
                         else "Letterboxd did not answer. Try again in a minute.")
-        return page(request, "member.html", username=username, sections=sections, watchlist=watchlist)
+        want_posters(store, [e.film for s in sections for e in s.entries])
+        by_title = {s.title: s for s in sections}
+        return page(request, "member.html", username=username, tab=tab, watchlist=watchlist,
+                    shown=by_title.get("Watchlist" if tab == "watchlist" else "Recently watched"),
+                    recent=by_title.get("Recently watched"), favourites=by_title.get("Favourites"))
 
     @app.get("/film/{film_id}", response_class=HTMLResponse)
     def film(request: Request, film_id: str, store: Store = Depends(get_store)) -> HTMLResponse:
         found = store.film(film_id) or store.film_by_slug(film_id)
         if found is None:
             return page(request, "error.html", 404, message="No critique for this film yet.")
+        want_posters(store, [found])
         return page(request, "film.html", e=service.entry(store, found))
 
     @app.get("/director/{qid}", response_class=HTMLResponse)
@@ -157,6 +174,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         if person is None:
             return page(request, "error.html", 404, message="No critique about this director yet.")
         films = [service.entry(store, f) for f in store.films_by(qid)]
+        want_posters(store, [e.film for e in films if e.about_film])
         return page(request, "director.html", person=person, critiques=store.critiques_about_person(qid),
                     films=[e for e in films if e.about_film])
 

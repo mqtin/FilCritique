@@ -91,3 +91,13 @@ def watchlist(user: str, pages: int = 1, fetch: Fetch | None = None) -> list[Fil
             break
         films.extend(batch)
     return films
+
+
+_OG_IMAGE = re.compile(r'<meta property="og:image" content="(https://a\.ltrbxd\.com/[^"]+)"')
+
+
+def poster(slug: str, fetch: Fetch | None = None) -> str:
+    """The poster of a film, from its Letterboxd page (that page, unlike members' pages, is
+    rarely refused); "" when it has none. Raises http.FetchError."""
+    m = _OG_IMAGE.search((fetch or http.get)(f"{BASE}/film/{slug}/"))
+    return html.unescape(m.group(1)) if m else ""

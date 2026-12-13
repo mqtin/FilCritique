@@ -1,6 +1,27 @@
 {% extends "base.html" %}
 {% from "macros.html" import film_card %}
 {% block title %}{{ username }} · Fil Critique{% endblock %}
+
+{% macro section_body(section, more=False) %}
+  {% if section.error %}
+  <p class="empty">Letterboxd did not let us read this part right now. Try again later.</p>
+  {% elif not section.entries %}
+  <p class="empty">Nothing here: the member has no films in it, or keeps it private.</p>
+  {% else %}
+  <p class="count">{{ section.with_critiques|length }} of {{ section.entries|length }} films with critiques</p>
+  <div class="stack">
+    {% for entry in section.with_critiques %}{{ film_card(entry) }}{% endfor %}
+  </div>
+  {% if section.without_critiques %}
+  <details class="without"{% if not section.with_critiques %} open{% endif %}>
+    <summary>{{ section.without_critiques|length }} film{{ "s" if section.without_critiques|length != 1 }} without critiques yet</summary>
+    <p>{% for entry in section.without_critiques %}<a href="{{ entry.film.url }}" rel="noopener">{{ entry.film.display_title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  </details>
+  {% endif %}
+  {% if more %}<p><a href="?tab=watchlist&amp;watchlist={{ watchlist + 1 }}">Read more of the watchlist</a></p>{% endif %}
+  {% endif %}
+{% endmacro %}
+
 {% block main %}
 <section class="intro">
   <h1><a class="plain" href="https://letterboxd.com/{{ username }}/" rel="noopener">{{ username }}</a></h1>
@@ -13,27 +34,22 @@
   </form>
 </section>
 
-{% for section in sections %}
 <section>
-  <h2>{{ section.title }}{% if section.entries %} <span class="count">{{ section.with_critiques|length }} of {{ section.entries|length }} with critiques</span>{% endif %}</h2>
-  {% if section.error %}
-  <p class="empty">Letterboxd did not let us read this part right now. Try again later.</p>
-  {% elif not section.entries %}
-  <p class="empty">Nothing here.</p>
-  {% else %}
-  <div class="stack">
-    {% for entry in section.with_critiques %}{{ film_card(entry) }}{% endfor %}
+  <nav class="tabs" aria-label="Films of {{ username }}">
+    <a href="/u/{{ username }}"{% if tab == "recent" %} aria-current="page"{% endif %}>Recently watched</a>
+    <a href="/u/{{ username }}?tab=watchlist"{% if tab == "watchlist" %} aria-current="page"{% endif %}>Watchlist</a>
+  </nav>
+  <div class="tab-panel">
+    {% if shown %}
+    {{ section_body(shown, more=tab == "watchlist" and not shown.error and shown.entries|length >= 28 * watchlist and watchlist < 5) }}
+    {% endif %}
   </div>
-  {% if section.without_critiques %}
-  <details class="without"{% if not section.with_critiques %} open{% endif %}>
-    <summary>{{ section.without_critiques|length }} film{{ "s" if section.without_critiques|length != 1 }} without critiques yet</summary>
-    <p>{% for entry in section.without_critiques %}<a href="{{ entry.film.url }}" rel="noopener">{{ entry.film.display_title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
-  </details>
-  {% endif %}
-  {% if section.title == "Watchlist" and not section.error and section.entries|length >= 28 * watchlist and watchlist < 5 %}
-  <p><a href="?watchlist={{ watchlist + 1 }}">Read more of the watchlist</a></p>
-  {% endif %}
-  {% endif %}
 </section>
-{% endfor %}
+
+{% if favourites %}
+<section>
+  <h2>Favourites</h2>
+  {{ section_body(favourites) }}
+</section>
+{% endif %}
 {% endblock %}

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from fakewikidata import fake
-from filcritique import extract, feeds, letterboxd, linker, wikidata
+from filcritique import extract, feeds, letterboxd, linker, posters, wikidata
 from filcritique.db import Store
 from filcritique.models import About, Claim, Critique, Film, Kind, Person, Rule, Source
 from filcritique.resolve import pick_film, resolve, same_person
@@ -288,3 +288,22 @@ def test_references_typed_in_curation() -> None:
     assert linker.person_for_reference(store, "Hong Sangsoo", query).qid == "Q5"
     with pytest.raises(linker.ReferenceError):
         linker.film_for_reference(store, "<script>", query)
+
+
+def test_posters_from_letterboxd_film_pages() -> None:
+    store = Store(":memory:")
+    store.upsert_film(Film("Q100", "Burning", 2018, "burning-2018"))
+    store.upsert_film(Film("Q101", "High and Low", 1963, "high-and-low"))
+    store.upsert_film(Film("Q103", "Her", 2013, "her", poster="https://a.ltrbxd.com/her.jpg"))
+    pages = {"https://letterboxd.com/film/burning-2018/":
+             '<meta property="og:image" content="https://a.ltrbxd.com/resized/burning.jpg?v=1&amp;x=2">'}
+
+    def fetch(url: str) -> str:
+        if url not in pages:
+            raise letterboxd.http.FetchError(f"{url}: HTTP 404")
+        return pages[url]
+    assert store.posters_wanted() == ["burning-2018", "high-and-low"]  # "her" has one
+    assert posters.fill(store, ["burning-2018", "high-and-low", "her"], fetch, pause=0) == 1
+    burning = store.film("Q100")
+    assert burning is not None and burning.poster == "https://a.ltrbxd.com/resized/burning.jpg?v=1&x=2"
+    assert store.posters_wanted() == []  # the page without a poster is not asked again this month

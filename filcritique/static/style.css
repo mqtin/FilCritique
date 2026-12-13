@@ -133,3 +133,14 @@ code { font-size: .9em; background: var(--white); border: 2px solid var(--ink); 
 .warning p { margin: 0 0 8px; }
 .warning ul { margin: 0 0 14px; padding-left: 20px; font-size: 15px; display: grid; gap: 6px; }
 .btn.danger { background: var(--red); }
+
+/* header: the page you are on */
+.top nav a[aria-current="page"] { background: var(--ink); color: var(--paper); padding: 2px 8px; text-decoration: none; }
+
+/* member page: recently watched | watchlist, side by side */
+.tabs { display: flex; gap: 0; border-bottom: 3px solid var(--ink); margin-bottom: 20px; }
+.tabs a { padding: 12px 24px; font-weight: 800; font-size: 20px; color: var(--ink); text-decoration: none;
+  border: 3px solid var(--ink); border-bottom: 0; margin-right: -3px; background: var(--white); }
+.tabs a:hover { background: var(--ochre); }
+.tabs a[aria-current="page"] { background: var(--ink); color: var(--paper); }
+.tab-panel > p.count, section > p.count { margin: 0 0 14px; }

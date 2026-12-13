@@ -8,6 +8,7 @@
     relink    extract and look up again every critique (after changing rules); --retry-missing
               asks Wikidata again about what it could not place, --fresh about everything
     stats     per source: critiques, linked, waiting; the claims Wikidata could not place
+    posters   read the missing posters from Letterboxd (the site also does it as pages are seen)
 
 All commands read sources.toml and data/filcritique.db unless told otherwise
 (--sources, --db, or FILCRITIQUE_SOURCES / FILCRITIQUE_DB).
@@ -26,7 +27,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import quote, urljoin
 
-from . import extract, feeds, http, linker, service
+from . import extract, feeds, http, linker, posters, service
 from .db import Store
 from .models import Critique, Source
 
@@ -272,6 +273,18 @@ def cmd_relink(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_posters(args: argparse.Namespace) -> int:
+    store = Store(args.db)
+    try:
+        slugs = store.posters_wanted(limit=args.limit)
+        print(f"{len(slugs)} films without a poster; about {len(slugs) * 2 // 60 + 1} min", file=sys.stderr)
+        found = posters.fill(store, slugs)
+    finally:
+        store.close()
+    print(f"{found} posters found")
+    return 0
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     store = Store(args.db)
     try:
@@ -334,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--retry-missing", action="store_true",
                    help="ask Wikidata again about the claims it could not place (after improving the lookup)")
     p.set_defaults(run=cmd_relink)
+
+    p = sub.add_parser("posters", help="read the missing posters from Letterboxd, a page a second")
+    p.add_argument("--limit", type=int, default=1000)
+    p.set_defaults(run=cmd_posters)
 
     p = sub.add_parser("stats", help="how well each source is linked")
     p.add_argument("--verbose", "-v", action="store_true", help="list what waits for a link")

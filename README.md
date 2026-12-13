@@ -21,8 +21,8 @@ each source (below), or wait for the 6-hourly refresh (latest items only).
 
 | Path | What |
 |---|---|
-| `/` | Username form, latest linked critiques |
-| `/u/<username>` | Recently watched (RSS, ~50), watchlist (`?watchlist=N` pages), favourites: each film with the critiques about it and about its director |
+| `/` (Fil) | Username form, latest linked critiques |
+| `/u/<username>` | Two tabs, Recently watched (RSS, ~50) and Watchlist (`?tab=watchlist`, read only when opened), then Favourites: each film with the critiques about it and about its director |
 | `/film/<id>` | A film (Wikidata id, or `lb:<letterboxd slug>`) |
 | `/director/<Wikidata id>` | Critiques about a director, and their films that have critiques |
 | `/sources` | The critics read, with counts |
@@ -75,6 +75,7 @@ wrong link for good.
 | `fetch` | What the site does every 6 hours |
 | `relink [--source X] [--fresh]` | Extract and look up everything again, after changing rules |
 | `stats [-v]` | Per source: how many critiques are linked; what waits and why |
+| `posters` | Read every missing poster from Letterboxd (a page a second). The site also does it in the background for the films its pages show |
 
 **Adding a source:** `find` → add a `[[source]]` to `sources.toml` → `try --resolve
 --only-missing` and adjust its rules until what is left is really not about a film or a
@@ -88,6 +89,7 @@ director → `backfill` → add a test case for its title formats in `tests/test
 | `FILCRITIQUE_SOURCES` | `sources.toml` | sources file |
 | `FILCRITIQUE_ADMIN` | off (on with `python -m filcritique`) | `1` turns on `/admin`. In production put `/admin` behind Cloudflare Access |
 | `FILCRITIQUE_REFRESH` | `1` | `0` stops the 6-hourly refresh |
+| `FILCRITIQUE_POSTERS` | `1` | `0` stops reading missing posters from Letterboxd's film pages |
 | `FILCRITIQUE_CONTACT` | none | An email or URL added to the User-Agent sent to Wikidata, as Wikimedia asks; without it the client counts as "unidentified" and gets lower limits |
 
 ## Deploying

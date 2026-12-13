@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS films (
     slug TEXT NOT NULL DEFAULT '',  -- Letterboxd
     tmdb_id INTEGER,
     poster TEXT NOT NULL DEFAULT '',
-    checked TEXT NOT NULL DEFAULT ''  -- when Wikidata was last asked about it (lb: films)
+    checked TEXT NOT NULL DEFAULT '',  -- when Wikidata was last asked about it (lb: films)
+    poster_checked TEXT NOT NULL DEFAULT ''  -- when Letterboxd's film page was read for its poster
 );
 CREATE INDEX IF NOT EXISTS films_by_slug ON films(slug);
 CREATE INDEX IF NOT EXISTS films_by_tmdb ON films(tmdb_id);
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS claim_cache (
 
 SHOWN = "('manual', 'auto')"
 RECHECK_AFTER = timedelta(days=7)
+POSTER_RECHECK = timedelta(days=30)
 
 
 def now() -> str:
@@ -123,6 +125,8 @@ class Store:
         columns = {r[1] for r in self.conn.execute("PRAGMA table_info(critiques)")}
         if "complete" not in columns:  # added after version 2: keep the data
             self.conn.execute("ALTER TABLE critiques ADD COLUMN complete INTEGER NOT NULL DEFAULT 0")
+        if "poster_checked" not in {r[1] for r in self.conn.execute("PRAGMA table_info(films)")}:
+            self.conn.execute("ALTER TABLE films ADD COLUMN poster_checked TEXT NOT NULL DEFAULT ''")
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
         self.conn.commit()
 
@@ -176,6 +180,25 @@ class Store:
                                   [(film.id, p.qid) for p in film.directors])
         if not film.id.startswith("lb:") and film.slug:
             self.merge_film(f"lb:{film.slug}", film.id)
+
+    def set_poster(self, slug: str, url: str) -> None:
+        """What the film's Letterboxd page showed (maybe nothing): not asked again for a month."""
+        self.conn.execute("""UPDATE films SET poster = CASE WHEN ? != '' THEN ? ELSE poster END, poster_checked = ?
+                             WHERE slug = ?""", (url, url, now(), slug))
+
+    def posters_wanted(self, slugs: Iterable[str] | None = None, limit: int = 1000) -> list[str]:
+        """Slugs of films with no poster whose page was not read this month (among ``slugs``)."""
+        since = (datetime.now(timezone.utc) - POSTER_RECHECK).isoformat(timespec="seconds")
+        query = "SELECT DISTINCT slug FROM films WHERE slug != '' AND poster = '' AND poster_checked < ?"
+        if slugs is None:
+            return [r[0] for r in self.conn.execute(query + " LIMIT ?", (since, limit))]
+        wanted = list(dict.fromkeys(slugs))
+        found = set()
+        for i in range(0, len(wanted), 500):
+            part = wanted[i:i + 500]
+            found |= {r[0] for r in self.conn.execute(f"{query} AND slug IN ({','.join('?' * len(part))})",
+                                                      (since, *part))}
+        return [s for s in wanted if s in found][:limit]
 
     def merge_film(self, old_id: str, new_id: str) -> None:
         """A Letterboxd-only film turned out to be this Wikidata film: move its links and poster."""

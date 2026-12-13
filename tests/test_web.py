@@ -57,7 +57,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     service.clear_cache()
     sources = tmp_path / "sources.toml"
     sources.write_text(SOURCES, encoding="utf-8")
-    app = create_app(tmp_path / "t.db", sources, admin=True, refresh=False, query=fake())
+    app = create_app(tmp_path / "t.db", sources, admin=True, refresh=False, query=fake(), posters=False)
     with TestClient(app, headers={"origin": HOST}) as c:
         yield c
 
@@ -124,7 +124,7 @@ def test_cross_site_post_is_refused(client: TestClient) -> None:
 
 
 def test_admin_hidden_when_off(tmp_path: Path) -> None:
-    app = create_app(tmp_path / "t.db", FIX.parent.parent / "sources.toml", admin=False, refresh=False, query=fake())
+    app = create_app(tmp_path / "t.db", FIX.parent.parent / "sources.toml", admin=False, refresh=False, query=fake(), posters=False)
     with TestClient(app, headers={"origin": HOST}) as c:
         assert c.get("/admin").status_code == 404
         assert c.post("/admin/fetch").status_code == 404
@@ -183,3 +183,23 @@ def test_partly_linked_queue(client: TestClient, tmp_path: Path) -> None:
 def test_relink_asks_for_confirmation_first(client: TestClient) -> None:
     page = client.get("/admin").text
     assert "<details" in page and "Yes, link everything again" in page and "Your own choices" in page
+
+
+def test_tabs_recent_and_watchlist(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    recent = client.get("/u/someone").text
+    assert '<a href="/u/someone" aria-current="page">Recently watched</a>' in recent
+    assert "Dune" in recent.split("Favourites")[0]
+    PAGES["https://letterboxd.com/someone/watchlist/page/1/"] = fixture("letterboxd_profile.html")
+    service.clear_cache()
+    try:
+        watchlist = client.get("/u/someone?tab=watchlist").text
+    finally:
+        PAGES["https://letterboxd.com/someone/watchlist/page/1/"] = "<html></html>"
+    shown = watchlist.split("Favourites")[0]
+    assert 'aria-current="page">Watchlist</a>' in watchlist and "Rocky II" in shown and "Dune" not in shown
+
+
+def test_header_has_fil(client: TestClient) -> None:
+    assert '<a href="/" aria-current="page">Fil</a>' in client.get("/").text
+    assert '<a href="/sources" aria-current="page">Sources</a>' in client.get("/sources").text
