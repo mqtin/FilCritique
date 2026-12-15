@@ -136,7 +136,8 @@ class Store:
             self.conn.execute("ALTER TABLE critiques ADD COLUMN complete INTEGER NOT NULL DEFAULT 0")
         if "poster_checked" not in {r[1] for r in self.conn.execute("PRAGMA table_info(films)")}:
             self.conn.execute("ALTER TABLE films ADD COLUMN poster_checked TEXT NOT NULL DEFAULT ''")
-        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
+        if version != SCHEMA_VERSION:  # only then: opening a store must not need the write lock
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
         self.conn.commit()
 
     def close(self) -> None:

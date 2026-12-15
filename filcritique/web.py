@@ -45,6 +45,8 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
     admin = os.environ.get("FILCRITIQUE_ADMIN") == "1" if admin is None else admin
     refresh = os.environ.get("FILCRITIQUE_REFRESH", "1") == "1" if refresh is None else refresh
     ask: wikidata.Query = query or (lambda q: wikidata.sparql(q))  # late-bound, so tests can replace it
+    # a visitor's page never queues behind a refresh nor waits through retries: it does without
+    quick: wikidata.Query = query or (lambda q: wikidata.quick_sparql(q))
     posters = os.environ.get("FILCRITIQUE_POSTERS", "1") == "1" if posters is None else posters
     poster_queue = PosterQueue(db_path) if posters else None
 
@@ -149,10 +151,10 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         tab = tab if tab in service.TABS else ""
         pages = max(1, min(pages, 5))
         try:  # a tab's Letterboxd page is read only when the tab is open
-            sections = service.member_report(store, username, tab or "recent", pages, ask)
+            sections = service.member_report(store, username, tab or "recent", pages, quick)
             if not tab and not sections[0].entries:  # nothing in the diary: show the films watched
                 tab = "films"
-                sections = service.member_report(store, username, tab, pages, ask)
+                sections = service.member_report(store, username, tab, pages, quick)
         except http.FetchError as e:
             missing = "HTTP 404" in str(e)
             return page(request, "error.html", 404 if missing else 502,

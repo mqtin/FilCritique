@@ -286,7 +286,12 @@ def cmd_posters(args: argparse.Namespace) -> int:
     try:
         slugs = store.posters_wanted(limit=args.limit)
         print(f"{len(slugs)} films without a poster; about {len(slugs) * 2 // 60 + 1} min", file=sys.stderr)
-        found = posters.fill(store, slugs)
+        try:
+            found = posters.fill(store, slugs)
+        except posters.Refused as e:
+            print(f"Letterboxd refused ({e}): stopped, what was found is saved; try again later",
+                  file=sys.stderr)
+            return 1
     finally:
         store.close()
     print(f"{found} posters found")

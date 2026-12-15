@@ -14,6 +14,7 @@ from .models import Critique, Film, Person, Source
 log = logging.getLogger(__name__)
 
 MEMBER_CACHE_SECONDS = 15 * 60
+MEMBER_CACHE_SIZE = 300  # members' pages kept: any visitor can ask for any username
 
 
 @dataclass
@@ -49,7 +50,7 @@ def refresh(store: Store, sources: list[Source], query: wikidata.Query = wikidat
             result.error = str(e)
             log.warning("source %s: %s", source.name, e)
         results.append(result)
-    store.commit()
+        store.commit()  # before the next feed's fetch: the write lock is never held over the network
     return RefreshResult(results, linker.link(store, sources, store.critiques(unprocessed_only=True), query))
 
 
@@ -134,7 +135,13 @@ def _letterboxd_films(user: str, tab: str, pages: int) -> tuple[RawSections, dic
         sections.append((TABS[tab], []))
         errors[TABS[tab]] = str(e)
     with _cache_lock:
-        _cache[key] = (time.monotonic(), sections, errors)
+        now = time.monotonic()
+        for k in [k for k, v in _cache.items() if now - v[0] >= MEMBER_CACHE_SECONDS]:
+            del _cache[k]
+        while len(_cache) >= MEMBER_CACHE_SIZE:  # still full: the oldest go (dicts keep insertion order)
+            del _cache[next(iter(_cache))]
+        _cache.pop(key, None)
+        _cache[key] = (now, sections, errors)
     return sections, errors
 
 

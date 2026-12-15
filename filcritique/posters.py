@@ -19,11 +19,17 @@ from .db import Store
 from .letterboxd import Fetch
 
 PAUSE = 1.0  # seconds between two Letterboxd pages
+COOLDOWN = 15 * 60  # seconds without asking after Letterboxd refused a page
 log = logging.getLogger(__name__)
 
 
+class Refused(Exception):
+    """Letterboxd said 403 or 429: stop asking for a while."""
+
+
 def fill(store: Store, slugs: Iterable[str], fetch: Fetch | None = None, pause: float = PAUSE) -> int:
-    """Read the posters of these films (those still missing); how many were found."""
+    """Read the posters of these films (those still missing); how many were found.
+    Raises Refused when Letterboxd refuses (what was read before stays saved)."""
     found = 0
     for i, slug in enumerate(store.posters_wanted(slugs)):
         if i:
@@ -33,8 +39,10 @@ def fill(store: Store, slugs: Iterable[str], fetch: Fetch | None = None, pause: 
         except http.FetchError as e:
             log.info("poster of %s: %s", slug, e)
             if "HTTP 403" in str(e) or "HTTP 429" in str(e):
-                break  # refused: try again another time, do not insist
-            store.set_poster(slug, "")  # no such page: do not ask again this month
+                raise Refused(str(e)) from e  # try again another time, do not insist
+            if "HTTP 404" in str(e):
+                store.set_poster(slug, "")  # no such page: do not ask again this month
+            # anything else (a timeout, a 5xx) is passing: asked again next time
         else:
             store.set_poster(slug, url)
             found += bool(url)
@@ -51,9 +59,12 @@ class PosterQueue:
         self.pending: set[str] = set()
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
+        self.paused_until = 0.0  # after a refusal: no asking, no queueing
 
     def want(self, slugs: Iterable[str]) -> None:
         with self.lock:
+            if time.monotonic() < self.paused_until:
+                return
             for slug in slugs:
                 if slug and slug not in self.pending:
                     self.pending.add(slug)
@@ -71,6 +82,11 @@ class PosterQueue:
                     fill(store, [slug], self.fetch, self.pause)
                 finally:
                     store.close()
+            except Refused:
+                with self.lock:  # drop what waits: the pages ask again after the pause
+                    self.paused_until = time.monotonic() + COOLDOWN
+                    while not self.queue.empty():
+                        self.pending.discard(self.queue.get_nowait())
             except Exception:  # the site must not care
                 log.exception("poster of %s", slug)
             with self.lock:

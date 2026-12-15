@@ -69,6 +69,7 @@ def link(store: Store, sources: Iterable[Source], critiques: Iterable[Critique],
             report.skipped += 1
             continue
         pending.append((critique, extract.claims(critique, source)))
+    store.commit()  # before asking Wikidata: the write lock is never held over the network
 
     todo = list({resolve_key(c): c for _, cl in pending for c in cl if store.cached_claim(c) is None}.values())
     for start in range(0, len(todo), CHUNK):  # answers are kept chunk by chunk: an error loses one chunk
@@ -141,12 +142,14 @@ def identify_films(store: Store, films: list[Film], query: Query = wikidata.spar
             store.upsert_film(film)
             if store.needs_check(film.id):
                 ask.append(film)
+    store.commit()  # before asking Wikidata: the write lock is never held over the network
     if ask:
         try:
             records = wikidata.films_by_ids(slugs=[f.slug for f in ask],
                                             tmdb_ids=[f.tmdb_id for f in ask if f.tmdb_id], query=query)
-        except wikidata.WikidataError as e:
+        except wikidata.WikidataError as e:  # not marked checked: asked again next time
             log.warning("Wikidata: %s", e)
+            ask = []
             records = []
         by_slug = {r.slug: r for r in records if r.slug}
         by_tmdb = {r.tmdb_id: r for r in records if r.tmdb_id}

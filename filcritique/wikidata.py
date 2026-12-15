@@ -48,33 +48,61 @@ _lock = threading.Lock()
 _last = 0.0
 
 
-def sparql(query: str) -> list[dict[str, str]]:
+QUICK_WAIT = 5  # seconds a page waits for its turn (a refresh may be asking)
+QUICK_TIMEOUT = 15
+
+
+def quick_sparql(query: str) -> list[dict[str, str]]:
+    """For a page a visitor waits for: no queueing behind a refresh, no retries, a short timeout.
+    Raises WikidataError at once when Wikidata is busy or slow; the page does without it."""
+    return sparql(query, quick=True)
+
+
+def sparql(query: str, quick: bool = False) -> list[dict[str, str]]:
     """Rows as {variable: value}. Queries run one at a time, spaced, retried on 429/503."""
+    if not _lock.acquire(timeout=QUICK_WAIT if quick else -1):
+        raise WikidataError("Wikidata is busy with a refresh")
+    try:
+        return _sparql(query, quick)
+    finally:
+        _lock.release()
+
+
+def _sparql(query: str, quick: bool) -> list[dict[str, str]]:
     global _last
-    with _lock:
-        for attempt in range(4):
-            wait = _last + MIN_INTERVAL - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            _last = time.monotonic()
+    attempts = 1 if quick else 4
+    for attempt in range(attempts):
+        wait = _last + MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last = time.monotonic()
+        last = attempt == attempts - 1
+        try:
+            r = requests.post(ENDPOINT, data={"query": query, "format": "json"},
+                              headers={"User-Agent": user_agent(), "Accept": "application/sparql-results+json"},
+                              timeout=QUICK_TIMEOUT if quick else 60)
+        except requests.RequestException as e:  # a timeout: a heavy moment, like a 502
+            if last:
+                raise WikidataError(str(e)) from e
+            log.warning("Wikidata did not answer (%s), waiting %d s", type(e).__name__, 10 * 2 ** attempt)
+            time.sleep(10 * 2 ** attempt)
+            continue
+        if r.status_code in (429, 500, 502, 503, 504):
+            if last:
+                break
             try:
-                r = requests.post(ENDPOINT, data={"query": query, "format": "json"},
-                                  headers={"User-Agent": user_agent(), "Accept": "application/sparql-results+json"},
-                                  timeout=60)
-            except requests.RequestException as e:  # a timeout: a heavy moment, like a 502
-                if attempt == 3:
-                    raise WikidataError(str(e)) from e
-                log.warning("Wikidata did not answer (%s), waiting %d s", type(e).__name__, 10 * 2 ** attempt)
-                time.sleep(10 * 2 ** attempt)
-                continue
-            if r.status_code in (429, 500, 502, 503, 504):
                 delay = float(r.headers.get("Retry-After", "") or 5 * 2 ** attempt)
-                log.warning("Wikidata answered %s, waiting %.0f s", r.status_code, delay)
-                time.sleep(min(delay, 120))
-                continue
-            if r.status_code != 200:
-                raise WikidataError(f"HTTP {r.status_code}: {r.text[:200]}")
+            except ValueError:  # Retry-After may also be an HTTP date
+                delay = 5 * 2 ** attempt
+            log.warning("Wikidata answered %s, waiting %.0f s", r.status_code, delay)
+            time.sleep(min(delay, 120))
+            continue
+        if r.status_code != 200:
+            raise WikidataError(f"HTTP {r.status_code}: {r.text[:200]}")
+        try:
             return [{k: v["value"] for k, v in b.items()} for b in r.json()["results"]["bindings"]]
+        except (ValueError, KeyError, TypeError, AttributeError) as e:  # an HTML error page, say
+            raise WikidataError(f"unreadable answer: {e}") from e
     raise WikidataError("Wikidata keeps refusing (rate limit)")
 
 
