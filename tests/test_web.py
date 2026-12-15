@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from fakewikidata import fake
 from filcritique import http, service
 from filcritique.db import Store
-from filcritique.models import About, Claim
+from filcritique.models import About, Claim, Critique, Film, Kind
 from filcritique.web import create_app
 
 FIX = Path(__file__).parent / "fixtures"
@@ -214,3 +214,40 @@ def test_films_tab_puts_liked_films_first(client: TestClient) -> None:
 def test_empty_diary_opens_the_films_tab(client: TestClient) -> None:
     page = client.get("/u/quiet").text
     assert 'aria-current="page">Films</a>' in page and "Liked films first" in page
+
+
+def test_search_finds_films_and_directors(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    page = client.get("/search?q=burn").text
+    assert 'href="/film/Q100"' in page and "Ep. 120 - Burning" in page
+    # by the Letterboxd slug (the title is the French one), and whatever the accents and case
+    assert 'href="/film/Q101"' in client.get("/search?q=HIGH and low").text
+    assert 'href="/film/Q101"' in client.get("/search?q=entre le ciel et l’énfer").text
+    # directors of films with critiques
+    page = client.get("/search?q=kurosawa").text
+    assert 'href="/director/Q2"' in page and "Directors" in page
+
+
+def test_search_without_results(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    page = client.get("/search?q=dune").text  # in the fake Wikidata, but no critique about it
+    assert "No film or director with critiques matches" in page and 'href="/film/Q108"' not in page
+    assert "Type a film or a director" in client.get("/search").text
+    assert 'name="q"' in client.get("/").text  # the box is in the header
+
+
+def test_fold() -> None:
+    from filcritique.db import fold
+    assert fold("L’Été  meurtrier") == "l ete meurtrier"
+    assert fold("Kōji Wakamatsu") == "koji wakamatsu"
+    assert fold("high-and-low") == "high and low"
+
+
+def test_search_puts_word_starts_first(tmp_path: Path) -> None:
+    store = Store(":memory:")
+    for i, title in enumerate(["L'Atalante", "La Balade sauvage", "Clara"]):
+        store.upsert_film(Film(f"Q{i}", title, slug=title.lower().replace("'", "")))
+        store.add_critique(Critique(f"https://c/{i}", "S", Kind.TEXT, title))
+        store.link_film(f"https://c/{i}", f"Q{i}", "manual")
+    # the title starting with it, then the others: "latalante", the slug, does not count as starting with "la"
+    assert [f.title for f in store.search_films("la")] == ["La Balade sauvage", "Clara", "L'Atalante"]

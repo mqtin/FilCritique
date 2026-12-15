@@ -11,7 +11,9 @@ about new ones (and retries the unanswered ones after a week).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -79,6 +81,13 @@ CREATE TABLE IF NOT EXISTS claim_cache (
 SHOWN = "('manual', 'auto')"
 RECHECK_AFTER = timedelta(days=7)
 POSTER_RECHECK = timedelta(days=30)
+
+
+def fold(text: str) -> str:
+    """For matching a search: no case, no accents, words separated by single spaces
+    ("L’Été  meurtrier" -> "l ete meurtrier")."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return " ".join(re.split(r"[\W_]+", text.casefold())).strip()
 
 
 def now() -> str:
@@ -234,6 +243,55 @@ class Store:
             """SELECT f.* FROM film_directors fd JOIN films f ON f.id = fd.film_id
                WHERE fd.person_qid = ? ORDER BY f.year""", (qid,))
         return [self._film(r) for r in rows]
+
+    # search: only what has critiques to show
+
+    def search_films(self, query: str, limit: int = 30) -> list[Film]:
+        """Films with critiques (about them or their director) whose title or Letterboxd slug
+        holds the query, accents and case aside: exact titles first, then titles that start
+        with it, then those with a word that does, then the rest."""
+        q = fold(query)
+        if not q:
+            return []
+        rows = self.conn.execute(
+            f"""SELECT f.id, f.title, f.slug, f.year FROM films f WHERE f.id IN (
+                  SELECT l.film_id FROM film_links l JOIN critiques c ON c.url = l.critique_url
+                  WHERE l.method IN {SHOWN} AND c.ignored = ''
+                  UNION
+                  SELECT fd.film_id FROM film_directors fd
+                  JOIN person_links l ON l.person_qid = fd.person_qid JOIN critiques c ON c.url = l.critique_url
+                  WHERE l.method IN {SHOWN} AND c.ignored = '')""").fetchall()
+        found: list[tuple[int, str, int, str]] = []
+        seen: set[str] = set()
+        for r in sorted(rows, key=lambda r: r["id"].startswith("lb:")):  # the Wikidata record first
+            names = [fold(r["title"]), fold(r["slug"])]
+            hits = [n for n in names if q in n]
+            if not hits or (r["slug"] and r["slug"] in seen):
+                continue
+            seen.add(r["slug"])
+            title = names[0]  # the slug counts for an exact match only: "latalante" does not start with "la"
+            rank = 0 if q in names else 1 if title.startswith(q) else 2 if f" {q}" in f" {title}" else 3
+            found.append((rank, names[0], -(r["year"] or 0), r["id"]))
+        return [f for _, _, _, film_id in sorted(found)[:limit] if (f := self.film(film_id))]
+
+    def search_people(self, query: str, limit: int = 10) -> list[Person]:
+        """Directors with a page (critiques about them, or about one of their films) whose name
+        holds the query: those with a word starting with it first ("lee" finds Lee Chang-dong
+        before Ashley)."""
+        q = fold(query)
+        if not q:
+            return []
+        rows = self.conn.execute(
+            f"""SELECT p.qid, p.name FROM people p WHERE p.qid IN (
+                  SELECT l.person_qid FROM person_links l JOIN critiques c ON c.url = l.critique_url
+                  WHERE l.method IN {SHOWN} AND c.ignored = ''
+                  UNION
+                  SELECT fd.person_qid FROM film_directors fd
+                  JOIN film_links l ON l.film_id = fd.film_id JOIN critiques c ON c.url = l.critique_url
+                  WHERE l.method IN {SHOWN} AND c.ignored = '')""").fetchall()
+        hits = sorted((f" {q}" not in f" {fold(r['name'])}", fold(r["name"]), r["qid"], r["name"])
+                      for r in rows if q in fold(r["name"]))
+        return [Person(qid, name) for _, _, qid, name in hits[:limit]]
 
     # critiques
 

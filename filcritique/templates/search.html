@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "macros.html" import film_card %}
+{% block title %}{% if q %}{{ q }} · {% endif %}Search · Fil Critique{% endblock %}
+{% block main %}
+<section>
+  {% if not q %}
+  <h1>Search</h1>
+  <p class="empty">Type a film or a director in the box at the top.</p>
+  {% elif not films and not people %}
+  <h1>“{{ q }}”</h1>
+  <p class="empty">No film or director with critiques matches “{{ q }}”. Fil Critique only knows the films its
+    critics talked about: try the original title, or another spelling.</p>
+  {% else %}
+  <h1>“{{ q }}”</h1>
+  {% endif %}
+</section>
+{% if people %}
+<section>
+  <h2>Directors</h2>
+  <ul class="people">{% for p in people %}<li><a href="/director/{{ p.qid }}">{{ p.name }}</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if films %}
+<section>
+  <h2>Films <span class="count">{{ films|length }}</span></h2>
+  {% if cut %}<p class="note">The first {{ films|length }}: type more of the title to find others.</p>{% endif %}
+  <div class="stack">{% for e in films %}{{ film_card(e) }}{% endfor %}</div>
+</section>
+{% endif %}
+{% endblock %}

@@ -145,3 +145,19 @@ code { font-size: .9em; background: var(--white); border: 2px solid var(--ink); 
 .tabs a[aria-current="page"] { background: var(--ink); color: var(--paper); }
 .tab-panel > p.count, section > p.count { margin: 0 0 14px; }
 .liked { color: var(--red); }
+
+/* search: in the header of every page */
+.top nav { margin-left: auto; }  /* nav and search together on the right */
+.top .search-form { display: flex; gap: 8px; padding-bottom: 2px; min-width: 0; }
+.top .search-form input { flex: 0 1 220px; width: 220px; min-width: 110px; padding: 6px 10px; }  /* gives way to a big title */
+.top .search-form .small-btn { padding: 6px 12px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.people { display: flex; flex-wrap: wrap; gap: 8px 22px; font-weight: 800; padding: 0; margin: 0; list-style: none; }
+.name { white-space: nowrap; }
+/* no room for title, links and search on one line: stack them */
+@media (max-width: 960px) {
+  .top { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .top nav { margin-left: 0; padding-bottom: 0; }
+  .top .search-form { width: 100%; max-width: 520px; }
+  .top .search-form input { flex: 1; width: auto; }
+}

@@ -25,6 +25,7 @@ each source (below), or wait for the 6-hourly refresh (latest items only).
 | `/u/<username>` | Three tabs: Recently watched (RSS, ~50), Films (all films watched, 72 a page, liked first: the grid has no watch dates; opened first when the diary is empty) and Watchlist. A tab's Letterboxd page is read only when it is opened. Each film with the critiques about it and about its director |
 | `/film/<id>` | A film (Wikidata id, or `lb:<letterboxd slug>`) |
 | `/director/<Wikidata id>` | Critiques about a director, and their films that have critiques |
+| `/search?q=` | Films and directors that have critiques, by title (or Letterboxd slug) or name; accents and case aside. The box is in every page's header |
 | `/sources` | The critics read, with counts |
 | `/admin` | Curation, only when `FILCRITIQUE_ADMIN=1` (see below) |
 

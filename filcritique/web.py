@@ -1,7 +1,7 @@
 """The FilCritique website (FastAPI, pages rendered on the server, no JavaScript).
 
 Public pages: home, a Letterboxd member's films with their critiques (about the film,
-and about its director), a film, a director, the sources. Curation pages under /admin
+and about its director), a film, a director, a search for either, the sources. Curation pages under /admin
 exist only when FILCRITIQUE_ADMIN=1; in production they must sit behind Cloudflare Access.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .posters import PosterQueue
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 REFRESH_SECONDS = 6 * 3600
+SEARCH_LIMIT = 30
 USERNAME = re.compile(r"^[A-Za-z0-9_]{1,40}$")
 
 CSP = ("default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https://a.ltrbxd.com; "
@@ -180,6 +181,14 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         want_posters(store, [e.film for e in films if e.about_film])
         return page(request, "director.html", person=person, critiques=store.critiques_about_person(qid),
                     films=[e for e in films if e.about_film])
+
+    @app.get("/search", response_class=HTMLResponse)
+    def search(request: Request, q: str = "", store: Store = Depends(get_store)) -> HTMLResponse:
+        q = q.strip()[:100]
+        films = [service.entry(store, f) for f in store.search_films(q, SEARCH_LIMIT)] if q else []
+        people = store.search_people(q) if q else []
+        want_posters(store, [e.film for e in films])
+        return page(request, "search.html", q=q, films=films, people=people, cut=len(films) == SEARCH_LIMIT)
 
     @app.get("/sources", response_class=HTMLResponse)
     def sources(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:

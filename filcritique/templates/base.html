@@ -6,7 +6,7 @@
   <title>{% block title %}Fil Critique{% endblock %}</title>
   <meta name="description" content="Film critiques from trusted critics, for the films a Letterboxd member watches.">
   <link rel="preload" href="/static/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=7">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
 <body class="{% block body_class %}{% endblock %}">
@@ -18,6 +18,11 @@
       <a href="/sources"{% if path == "/sources" %} aria-current="page"{% endif %}>Sources</a>
       {% if admin %}<a href="/admin"{% if path.startswith("/admin") %} aria-current="page"{% endif %}>Curate</a>{% endif %}
     </nav>
+    <form class="search-form" action="/search" method="get" role="search">
+      <label class="visually-hidden" for="q">Search a film or a director</label>
+      <input id="q" name="q" type="search" placeholder="Film or director" value="{{ q if q is defined else '' }}" autocomplete="off" required>
+      <button class="small-btn" type="submit">Search</button>
+    </form>
   </header>
   {% include "picture.html" %}
   <main>
