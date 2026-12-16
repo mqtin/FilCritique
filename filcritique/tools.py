@@ -39,10 +39,11 @@ def _sources(args: argparse.Namespace) -> list[Source]:
 
 
 def _source(args: argparse.Namespace, name: str) -> Source:
-    for source in _sources(args):
+    sources = _sources(args)
+    for source in sources:
         if source.name.lower() == name.lower():
             return source
-    names = ", ".join(s.name for s in _sources(args))
+    names = ", ".join(s.name for s in sources)
     raise SystemExit(f"no source named {name!r} in {args.sources} (sources: {names})")
 
 

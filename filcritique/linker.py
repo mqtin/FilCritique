@@ -172,8 +172,14 @@ _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _QID = re.compile(r"(Q\d+)")
 
 
-class ReferenceError(ValueError):
-    pass
+class BadReference(ValueError):
+    """What a person typed names no film or director."""
+
+
+def _wikidata_id(ref: str) -> str | None:
+    """"Q123", or a Wikidata address holding it."""
+    m = _QID.search(ref) if ("wikidata" in ref or re.fullmatch(r"Q\d+", ref)) else None
+    return m.group(1) if m else None
 
 
 def film_for_reference(store: Store, ref: str, query: Query = wikidata.sparql) -> Film:
@@ -181,20 +187,20 @@ def film_for_reference(store: Store, ref: str, query: Query = wikidata.sparql) -
     ref = ref.strip()
     if ref.startswith("lb:"):
         ref = ref[3:]
-    qid = _QID.search(ref) if ("wikidata" in ref or re.fullmatch(r"Q\d+", ref)) else None
+    qid = _wikidata_id(ref)
     if qid:
-        known = store.film(qid.group(1))
+        known = store.film(qid)
         if known:
             return known
-        records = wikidata.films_by_ids(qids=[qid.group(1)], query=query)
+        records = wikidata.films_by_ids(qids=[qid], query=query)
         if not records:
-            raise ReferenceError(f"{qid.group(1)} is not a film with a director on Wikidata")
+            raise BadReference(f"{qid} is not a film with a director on Wikidata")
         store.upsert_film(film_from_record(records[0]), keep_title=True)
         return store.film(records[0].qid) or film_from_record(records[0])
     m = _LB_FILM.search(ref)
     slug = (m.group(1) if m else ref.strip("/")).lower()
     if not _SLUG.match(slug):
-        raise ReferenceError(f"not a Letterboxd film address, slug or Wikidata id: {ref}")
+        raise BadReference(f"not a Letterboxd film address, slug or Wikidata id: {ref}")
     known = store.film_by_slug(slug)
     if known and known.qid:
         return known
@@ -205,20 +211,20 @@ def film_for_reference(store: Store, ref: str, query: Query = wikidata.sparql) -
 def person_for_reference(store: Store, ref: str, query: Query = wikidata.sparql) -> Person:
     """A Wikidata id or address, or a director's name → a stored person."""
     ref = ref.strip()
-    qid = _QID.search(ref) if ("wikidata" in ref or re.fullmatch(r"Q\d+", ref)) else None
+    qid = _wikidata_id(ref)
     if qid:
-        known = store.person(qid.group(1))
+        known = store.person(qid)
         if known:
             return known
-        people = wikidata.people_by_qids([qid.group(1)], query)
+        people = wikidata.people_by_qids([qid], query)
         if not people:
-            raise ReferenceError(f"{qid.group(1)} not found on Wikidata")
+            raise BadReference(f"{qid} not found on Wikidata")
         person = Person(people[0].qid, people[0].name)
     else:
         result = resolve.resolve([Claim(About.DIRECTOR, ref)], query)[0]
         if not result.person:
             options = "; ".join(f"{c.qid} {getattr(c, 'name', '')}" for c in result.candidates[:5])
-            raise ReferenceError(f"no single director called {ref!r} on Wikidata"
+            raise BadReference(f"no single director called {ref!r} on Wikidata"
                                  + (f": give the Wikidata id of one of {options}" if options else ""))
         person = Person(result.person.qid, result.person.name)
     store.upsert_person(person)

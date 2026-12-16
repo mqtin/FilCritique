@@ -50,7 +50,7 @@ pattern = '^Why (?P<film>.+?) is a perfect film$'
 
 def fake_get(url: str) -> str:
     if url not in PAGES:
-        raise http.FetchError(f"{url}: HTTP 404")
+        raise http.FetchError(f"{url}: HTTP 404", 404)
     return PAGES[url]
 
 
@@ -144,7 +144,7 @@ def test_blocked_profile_still_shows_diary(client: TestClient, monkeypatch: pyte
     def blocked(url: str) -> str:
         if url.endswith("/rss/"):
             return fixture("letterboxd_rss.xml")
-        raise http.FetchError(f"{url}: HTTP 403")
+        raise http.FetchError(f"{url}: HTTP 403", 403)
     monkeypatch.setattr("filcritique.http.get", blocked)
     page = client.get("/u/someone?tab=watchlist")
     assert page.status_code == 200 and "did not let us read this part" in page.text

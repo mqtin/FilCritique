@@ -63,8 +63,14 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         if poster_queue:
             poster_queue.want(store.posters_wanted(f.slug for f in films if not f.poster and f.slug))
 
+    parsed: list[tuple[float, list[Source]]] = []  # (the file's modification time, its sources)
+
     def load_sources() -> list[Source]:
-        return feeds.load_sources(sources_path)
+        """sources.toml, parsed again only when it changed (the pages ask for it each time)."""
+        mtime = sources_path.stat().st_mtime
+        if not parsed or parsed[0][0] != mtime:
+            parsed[:] = [(mtime, feeds.load_sources(sources_path))]
+        return list(parsed[0][1])
 
     def refresh_now() -> service.RefreshResult:
         store = Store(db_path)
@@ -126,7 +132,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
                   store.films_of(c.url), store.people_of(c.url)) for c, claims in items]
         return page(request, "admin.html", queue=queue, sources=load_sources(), source=source or "",
                     partly=partly, counts=store.source_counts(), partly_counts=store.count_partly_linked(),
-                    total=store.conn.execute("SELECT COUNT(*) FROM critiques WHERE ignored = ''").fetchone()[0],
+                    total=store.count_critiques(),
                     result=result)
 
     def back(request: Request, fallback: str = "/admin") -> RedirectResponse:
@@ -168,7 +174,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
                 tab = "films"
                 sections = service.member_report(store, username, tab, pages, quick, hidden_sources(request))
         except http.FetchError as e:
-            missing = "HTTP 404" in str(e)
+            missing = e.status == 404
             return page(request, "error.html", 404 if missing else 502,
                         message=f"No Letterboxd member called “{username}”." if missing
                         else "Letterboxd did not answer. Try again in a minute.")
@@ -246,7 +252,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
                 store.link_person(url, linker.person_for_reference(store, ref, ask).qid, method)
             else:
                 store.link_film(url, linker.film_for_reference(store, ref, ask).id, method)
-        except (linker.ReferenceError, wikidata.WikidataError) as e:
+        except (linker.BadReference, wikidata.WikidataError) as e:
             raise HTTPException(400, str(e))
         store.commit()
 

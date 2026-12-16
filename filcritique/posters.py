@@ -38,9 +38,9 @@ def fill(store: Store, slugs: Iterable[str], fetch: Fetch | None = None, pause: 
             url = letterboxd.poster(slug, fetch)
         except http.FetchError as e:
             log.info("poster of %s: %s", slug, e)
-            if "HTTP 403" in str(e) or "HTTP 429" in str(e):
+            if e.status in (403, 429):
                 raise Refused(str(e)) from e  # try again another time, do not insist
-            if "HTTP 404" in str(e):
+            if e.status == 404:
                 store.set_poster(slug, "")  # no such page: do not ask again this month
             # anything else (a timeout, a 5xx) is passing: asked again next time
         else:

@@ -11,14 +11,13 @@ about new ones (and retries the unanswered ones after a week).
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
-import unicodedata
 from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .models import About, Claim, Critique, Film, Kind, Person
+from .text import fold
 
 SCHEMA_VERSION = "2"
 SCHEMA = """
@@ -79,15 +78,13 @@ CREATE TABLE IF NOT EXISTS claim_cache (
 """
 
 SHOWN = "('manual', 'auto')"
+# about the critique ``c`` of the query: does a shown link point to a film or a director, how many
+IS_LINKED = f"""(EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+    OR EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))"""
+LINK_COUNT = f"""((SELECT COUNT(*) FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+    + (SELECT COUNT(*) FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))"""
 RECHECK_AFTER = timedelta(days=7)
 POSTER_RECHECK = timedelta(days=30)
-
-
-def fold(text: str) -> str:
-    """For matching a search: no case, no accents, words separated by single spaces
-    ("L’Été  meurtrier" -> "l ete meurtrier")."""
-    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
-    return " ".join(re.split(r"[\W_]+", text.casefold())).strip()
 
 
 def now() -> str:
@@ -362,9 +359,7 @@ class Store:
                       hidden: Collection[str] = ()) -> list[tuple[Critique, list[Film], list[Person]]]:
         cond, params = not_from(hidden)
         rows = self.conn.execute(
-            f"""SELECT * FROM critiques c WHERE c.ignored = ''{cond} AND (
-                  EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
-                  OR EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))
+            f"""SELECT * FROM critiques c WHERE c.ignored = ''{cond} AND {IS_LINKED}
                 ORDER BY c.published DESC LIMIT ?""", (*params, limit))
         return [(c, self.films_of(c.url), self.people_of(c.url)) for c in map(self._critique, rows)]
 
@@ -375,41 +370,34 @@ class Store:
         """Critiques with some links, but fewer than the films and directors their metadata names
         (an episode about three films, one found): the second curation queue."""
         rows = self.conn.execute(
-            f"""SELECT c.*,
-                  (SELECT COUNT(*) FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) +
-                  (SELECT COUNT(*) FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) n
-                FROM critiques c WHERE c.ignored = '' AND c.complete = 0 AND (? IS NULL OR c.source = ?)
-                  AND n > 0 AND n < json_array_length(c.claims)
-                ORDER BY c.published DESC LIMIT ?""", (source, source, limit))
+            f"""SELECT * FROM ({self._PARTLY}) WHERE (? IS NULL OR source = ?)
+                ORDER BY published DESC LIMIT ?""", (source, source, limit))
         return [(self._critique(r), claims_from_json(r["claims"])) for r in rows]
 
+    _PARTLY = f"""SELECT * FROM (SELECT c.*, {LINK_COUNT} n FROM critiques c WHERE c.ignored = '' AND c.complete = 0)
+                  WHERE n > 0 AND n < json_array_length(claims)"""
+
     def count_partly_linked(self) -> dict[str, int]:
-        rows = self.conn.execute(
-            f"""SELECT source, COUNT(*) FROM (SELECT c.source, c.claims,
-                  (SELECT COUNT(*) FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) +
-                  (SELECT COUNT(*) FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}) n
-                FROM critiques c WHERE c.ignored = '' AND c.complete = 0)
-                WHERE n > 0 AND n < json_array_length(claims) GROUP BY source""")
+        rows = self.conn.execute(f"SELECT source, COUNT(*) FROM ({self._PARTLY}) GROUP BY source")
         return {r[0]: r[1] for r in rows}
 
     def unlinked(self, limit: int = 50, source: str | None = None) -> list[tuple[Critique, list[Claim]]]:
         """Critiques with neither a film nor a director: the curation queue."""
         rows = self.conn.execute(
-            f"""SELECT * FROM critiques c WHERE c.ignored = '' AND (? IS NULL OR c.source = ?)
-                  AND NOT EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
-                  AND NOT EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
+            f"""SELECT * FROM critiques c WHERE c.ignored = '' AND (? IS NULL OR c.source = ?) AND NOT {IS_LINKED}
                 ORDER BY c.published DESC LIMIT ?""", (source, source, limit))
         return [(self._critique(r), claims_from_json(r["claims"])) for r in rows]
 
     def source_counts(self) -> dict[str, dict[str, int | str]]:
         """Per source: critiques, how many are linked, newest date."""
         rows = self.conn.execute(
-            f"""SELECT source, COUNT(*) n, MAX(published) latest,
-                  SUM(EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
-                      OR EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))
-                    linked
+            f"""SELECT source, COUNT(*) n, MAX(published) latest, SUM({IS_LINKED}) linked
                 FROM critiques c WHERE ignored = '' GROUP BY source""")
         return {r["source"]: {"count": r["n"], "linked": r["linked"] or 0, "latest": r["latest"]} for r in rows}
+
+    def count_critiques(self) -> int:
+        """Critiques (what is ignored aside)."""
+        return int(self.conn.execute("SELECT COUNT(*) FROM critiques WHERE ignored = ''").fetchone()[0])
 
     # links
 

@@ -86,6 +86,11 @@ def _iso_date(raw: str) -> str:
         return ""
 
 
+def _is_web(url: str) -> bool:
+    """Only http(s) links become critiques: a page links to them (no ``javascript:`` from a feed)."""
+    return url.lower().startswith(("https://", "http://"))
+
+
 def _critique(source: Source, url: str, title: str, published: str, description: str,
               categories: list[str]) -> Critique:
     keep = source.kept_fields
@@ -104,7 +109,7 @@ def parse_feed(xml: str, source: Source) -> list[Critique]:
         if not link:  # some podcasts only give the audio file
             enclosure = item.find("enclosure")
             link = enclosure.get("url", "") if enclosure is not None else ""
-        if not link:
+        if not _is_web(link):
             continue
         critiques.append(_critique(
             source, link, item.findtext("title") or "", _iso_date(item.findtext("pubDate") or ""),
@@ -114,7 +119,7 @@ def parse_feed(xml: str, source: Source) -> list[Critique]:
         if link_el is None:  # (an Element with no children is falsy: no `or` here)
             link_el = entry.find(f"{ATOM}link")
         link = link_el.get("href", "") if link_el is not None else ""
-        if not link:
+        if not _is_web(link):
             continue
         description = entry.findtext(f"{MEDIA}group/{MEDIA}description") or entry.findtext(f"{ATOM}summary") or ""
         critiques.append(_critique(
@@ -156,13 +161,14 @@ def wordpress_pages(source: Source, pages: int | None, per_page: int = 50,
         try:
             posts = json.loads(fetch(url))
         except http.FetchError as e:
-            if "HTTP 400" in str(e) and page > 1:  # WordPress's answer past the last page
+            if e.status == 400 and page > 1:  # WordPress's answer past the last page
                 return
             raise
         if not posts:
             return
         yield [_critique(source, p["link"], p["title"]["rendered"], _iso_date(p["date"]), "",
-                         [categories.get(c, "") for c in p.get("categories", [])]) for p in posts]
+                         [categories.get(c, "") for c in p.get("categories", [])]) for p in posts
+               if _is_web(p.get("link", ""))]
         if len(posts) < per_page:
             return
         page += 1

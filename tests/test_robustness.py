@@ -118,7 +118,7 @@ def test_posters_only_a_404_means_none() -> None:
     store.upsert_film(Film("Q2", "B", 2000, "b"))
 
     def fetch(url: str) -> str:
-        raise http.FetchError(f"{url}: HTTP {404 if '/a/' in url else 503}")
+        raise http.FetchError(f"{url}: HTTP", 404 if '/a/' in url else 503)
     posters.fill(store, ["a", "b"], fetch, pause=0)
     assert store.posters_wanted() == ["b"]  # a passing 503: asked again
 
@@ -132,7 +132,7 @@ def test_refused_poster_pauses_the_queue(tmp_path: Path, monkeypatch: pytest.Mon
 
     def fetch(url: str) -> str:
         asked.append(url)
-        raise http.FetchError(f"{url}: HTTP 403")
+        raise http.FetchError(f"{url}: HTTP 403", 403)
     queue = posters.PosterQueue(tmp_path / "t.db", fetch, pause=0)
     queue.want(["a", "b"])
     for _ in range(200):
@@ -145,3 +145,36 @@ def test_refused_poster_pauses_the_queue(tmp_path: Path, monkeypatch: pytest.Mon
     assert not queue.pending  # nothing queued during the pause
     with pytest.raises(posters.Refused):
         posters.fill(Store(tmp_path / "t.db"), ["a"], fetch, pause=0)
+
+
+def test_only_web_links_become_critiques() -> None:
+    xml = """<rss><channel>
+      <item><title>Good</title><link>https://site/good</link></item>
+      <item><title>Bad</title><link>javascript:alert(1)</link></item>
+      <item><title>Audio only</title><enclosure url="data:text/html,x"/></item>
+    </channel></rss>"""
+    assert [c.title for c in feeds.parse_feed(xml, Source("Pod", Kind.PODCAST, "https://pod"))] == ["Good"]
+
+
+def test_non_latin_titles_are_not_all_alike() -> None:
+    from filcritique.resolve import _squash, _title_matches, same_person
+    from filcritique.text import fold
+    from filcritique.wikidata import FilmRecord
+    assert fold("L’Été  meurtrier") == "l ete meurtrier" and fold("是枝裕和") == "是枝裕和"
+    assert not _title_matches(FilmRecord("Q1", "花样年华"), {_squash("東京物語")})
+    assert _title_matches(FilmRecord("Q2", "東京物語"), {_squash("東京物語")})
+    assert not same_person("王家卫", "是枝裕和") and same_person("Bong Joon Ho", "Bong Joon-ho")
+
+
+def test_sources_file_is_read_again_when_it_changes(tmp_path: Path) -> None:
+    import os
+    from fastapi.testclient import TestClient
+    from filcritique.web import create_app
+    path = tmp_path / "sources.toml"
+    path.write_text('[[source]]\nname = "One"\nkind = "text"\nfeed = "https://one"\n', encoding="utf-8")
+    client = TestClient(create_app(tmp_path / "t.db", path, admin=False, refresh=False, posters=False))
+    assert "One" in client.get("/sources").text
+    path.write_text('[[source]]\nname = "Two"\nkind = "text"\nfeed = "https://two"\n', encoding="utf-8")
+    os.utime(path, (1, 1))  # a different modification time, however fast the test runs
+    page = client.get("/sources").text
+    assert "Two" in page and "One" not in page

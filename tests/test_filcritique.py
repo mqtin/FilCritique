@@ -288,7 +288,7 @@ def test_references_typed_in_curation() -> None:
     assert linker.film_for_reference(store, "Q103", query).title == "Her"
     assert linker.film_for_reference(store, "not-on-wikidata", query).id == "lb:not-on-wikidata"
     assert linker.person_for_reference(store, "Hong Sangsoo", query).qid == "Q5"
-    with pytest.raises(linker.ReferenceError):
+    with pytest.raises(linker.BadReference):
         linker.film_for_reference(store, "<script>", query)
 
 
@@ -302,7 +302,7 @@ def test_posters_from_letterboxd_film_pages() -> None:
 
     def fetch(url: str) -> str:
         if url not in pages:
-            raise letterboxd.http.FetchError(f"{url}: HTTP 404")
+            raise letterboxd.http.FetchError(f"{url}: HTTP 404", 404)
         return pages[url]
     assert store.posters_wanted() == ["burning-2018", "high-and-low"]  # "her" has one
     assert posters.fill(store, ["burning-2018", "high-and-low", "her"], fetch, pause=0) == 1

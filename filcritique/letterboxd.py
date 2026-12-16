@@ -77,7 +77,6 @@ def recent(user: str, fetch: Fetch | None = None) -> list[DiaryEntry]:
     return parse_rss((fetch or http.get)(f"{BASE}/{user}/rss/"))
 
 
-
 def watchlist(user: str, pages: int = 1, fetch: Fetch | None = None) -> list[Film]:
     films: list[Film] = []
     for page in range(1, pages + 1):

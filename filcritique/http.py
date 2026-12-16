@@ -8,7 +8,11 @@ TIMEOUT = 20
 
 
 class FetchError(Exception):
-    pass
+    """The page could not be read: ``status`` is the HTTP status, or None when nothing answered."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def get(url: str) -> str:
@@ -17,7 +21,7 @@ def get(url: str) -> str:
     except requests.RequestException as e:
         raise FetchError(f"{url}: {e}") from e
     if response.status_code != 200:
-        raise FetchError(f"{url}: HTTP {response.status_code}")
+        raise FetchError(f"{url}: HTTP {response.status_code}", response.status_code)
     if "charset" not in response.headers.get("content-type", "").lower():
         # requests reads text/* without a charset as Latin-1; feeds and pages say UTF-8 in their own markup
         response.encoding = "utf-8"

@@ -20,7 +20,8 @@ from difflib import SequenceMatcher
 from . import wikidata
 from .extract import split_people
 from .models import About, Claim
-from .wikidata import FilmRecord, PersonRecord, Query, fold
+from .text import fold
+from .wikidata import FilmRecord, PersonRecord, Query
 
 
 @dataclass
