@@ -80,8 +80,10 @@ class Source:
     fields: tuple[str, ...] = ()  # metadata fields kept; empty = the default for the kind
     rules: tuple[Rule, ...] = ()
     skip: tuple[str, ...] = ()  # patterns (title + description): not about cinema, ignore
+    only: tuple[str, ...] = ()  # patterns (title + description + categories): when given, the rest is ignored
     site: str = ""
     channel_id: str = ""  # YouTube, for backfilling the whole channel
+    lang: str = "fr"  # YouTube: the language its titles are read in (it machine-translates the others)
 
     @property
     def kept_fields(self) -> tuple[str, ...]:

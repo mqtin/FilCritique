@@ -14,7 +14,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -92,6 +92,13 @@ def fold(text: str) -> str:
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def not_from(hidden: Collection[str], alias: str = "c") -> tuple[str, list[str]]:
+    """SQL condition (with its parameters) leaving out the critiques of the sources a visitor unticked."""
+    if not hidden:
+        return "", []
+    return f" AND {alias}.source NOT IN ({', '.join('?' * len(hidden))})", list(hidden)
 
 
 def claim_key(claim: Claim) -> str:
@@ -247,21 +254,22 @@ class Store:
 
     # search: only what has critiques to show
 
-    def search_films(self, query: str, limit: int = 30) -> list[Film]:
+    def search_films(self, query: str, limit: int = 30, hidden: Collection[str] = ()) -> list[Film]:
         """Films with critiques (about them or their director) whose title or Letterboxd slug
         holds the query, accents and case aside: exact titles first, then titles that start
         with it, then those with a word that does, then the rest."""
         q = fold(query)
         if not q:
             return []
+        cond, params = not_from(hidden)
         rows = self.conn.execute(
             f"""SELECT f.id, f.title, f.slug, f.year FROM films f WHERE f.id IN (
                   SELECT l.film_id FROM film_links l JOIN critiques c ON c.url = l.critique_url
-                  WHERE l.method IN {SHOWN} AND c.ignored = ''
+                  WHERE l.method IN {SHOWN} AND c.ignored = ''{cond}
                   UNION
                   SELECT fd.film_id FROM film_directors fd
                   JOIN person_links l ON l.person_qid = fd.person_qid JOIN critiques c ON c.url = l.critique_url
-                  WHERE l.method IN {SHOWN} AND c.ignored = '')""").fetchall()
+                  WHERE l.method IN {SHOWN} AND c.ignored = ''{cond})""", params * 2).fetchall()
         found: list[tuple[int, str, int, str]] = []
         seen: set[str] = set()
         for r in sorted(rows, key=lambda r: r["id"].startswith("lb:")):  # the Wikidata record first
@@ -275,21 +283,22 @@ class Store:
             found.append((rank, names[0], -(r["year"] or 0), r["id"]))
         return [f for _, _, _, film_id in sorted(found)[:limit] if (f := self.film(film_id))]
 
-    def search_people(self, query: str, limit: int = 10) -> list[Person]:
+    def search_people(self, query: str, limit: int = 10, hidden: Collection[str] = ()) -> list[Person]:
         """Directors with a page (critiques about them, or about one of their films) whose name
         holds the query: those with a word starting with it first ("lee" finds Lee Chang-dong
         before Ashley)."""
         q = fold(query)
         if not q:
             return []
+        cond, params = not_from(hidden)
         rows = self.conn.execute(
             f"""SELECT p.qid, p.name FROM people p WHERE p.qid IN (
                   SELECT l.person_qid FROM person_links l JOIN critiques c ON c.url = l.critique_url
-                  WHERE l.method IN {SHOWN} AND c.ignored = ''
+                  WHERE l.method IN {SHOWN} AND c.ignored = ''{cond}
                   UNION
                   SELECT fd.person_qid FROM film_directors fd
                   JOIN film_links l ON l.film_id = fd.film_id JOIN critiques c ON c.url = l.critique_url
-                  WHERE l.method IN {SHOWN} AND c.ignored = '')""").fetchall()
+                  WHERE l.method IN {SHOWN} AND c.ignored = ''{cond})""", params * 2).fetchall()
         hits = sorted((f" {q}" not in f" {fold(r['name'])}", fold(r["name"]), r["qid"], r["name"])
                       for r in rows if q in fold(r["name"]))
         return [Person(qid, name) for _, _, qid, name in hits[:limit]]
@@ -349,12 +358,14 @@ class Store:
     def ignore(self, url: str, reason: str = "not a critique") -> None:
         self.conn.execute("UPDATE critiques SET ignored = ? WHERE url = ?", (reason, url))
 
-    def latest_linked(self, limit: int = 20) -> list[tuple[Critique, list[Film], list[Person]]]:
+    def latest_linked(self, limit: int = 20,
+                      hidden: Collection[str] = ()) -> list[tuple[Critique, list[Film], list[Person]]]:
+        cond, params = not_from(hidden)
         rows = self.conn.execute(
-            f"""SELECT * FROM critiques c WHERE c.ignored = '' AND (
+            f"""SELECT * FROM critiques c WHERE c.ignored = ''{cond} AND (
                   EXISTS (SELECT 1 FROM film_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN})
                   OR EXISTS (SELECT 1 FROM person_links l WHERE l.critique_url = c.url AND l.method IN {SHOWN}))
-                ORDER BY c.published DESC LIMIT ?""", (limit,))
+                ORDER BY c.published DESC LIMIT ?""", (*params, limit))
         return [(c, self.films_of(c.url), self.people_of(c.url)) for c in map(self._critique, rows)]
 
     def mark_complete(self, url: str) -> None:
@@ -421,18 +432,19 @@ class Store:
         self.conn.execute("DELETE FROM film_links WHERE critique_url = ? AND method = 'auto'", (url,))
         self.conn.execute("DELETE FROM person_links WHERE critique_url = ? AND method = 'auto'", (url,))
 
-    def _critiques_where(self, table: str, column: str, value: str) -> list[Critique]:
+    def _critiques_where(self, table: str, column: str, value: str, hidden: Collection[str]) -> list[Critique]:
+        cond, params = not_from(hidden)
         rows = self.conn.execute(
             f"""SELECT c.* FROM {table} l JOIN critiques c ON c.url = l.critique_url
-                WHERE l.{column} = ? AND l.method IN {SHOWN} AND c.ignored = '' ORDER BY c.published DESC""",
-            (value,))
+                WHERE l.{column} = ? AND l.method IN {SHOWN} AND c.ignored = ''{cond} ORDER BY c.published DESC""",
+            (value, *params))
         return [self._critique(r) for r in rows]
 
-    def critiques_about_film(self, film_id: str) -> list[Critique]:
-        return self._critiques_where("film_links", "film_id", film_id)
+    def critiques_about_film(self, film_id: str, hidden: Collection[str] = ()) -> list[Critique]:
+        return self._critiques_where("film_links", "film_id", film_id, hidden)
 
-    def critiques_about_person(self, qid: str) -> list[Critique]:
-        return self._critiques_where("person_links", "person_qid", qid)
+    def critiques_about_person(self, qid: str, hidden: Collection[str] = ()) -> list[Critique]:
+        return self._critiques_where("person_links", "person_qid", qid, hidden)
 
     def films_of(self, url: str) -> list[Film]:
         rows = self.conn.execute(

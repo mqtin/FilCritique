@@ -18,5 +18,7 @@ def get(url: str) -> str:
         raise FetchError(f"{url}: {e}") from e
     if response.status_code != 200:
         raise FetchError(f"{url}: HTTP {response.status_code}")
-    response.encoding = response.encoding or "utf-8"
+    if "charset" not in response.headers.get("content-type", "").lower():
+        # requests reads text/* without a charset as Latin-1; feeds and pages say UTF-8 in their own markup
+        response.encoding = "utf-8"
     return response.text

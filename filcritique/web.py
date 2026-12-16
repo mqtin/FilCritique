@@ -13,7 +13,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Iterable, Iterator
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -30,11 +30,19 @@ ROOT = HERE.parent
 REFRESH_SECONDS = 6 * 3600
 SEARCH_LIMIT = 30
 USERNAME = re.compile(r"^[A-Za-z0-9_]{1,40}$")
+CARD_LIMIT = 3  # critiques a film card shows before "N more critiques"
+HIDDEN_COOKIE = "hidden_sources"  # the sources a visitor unticked on /sources; none: every source
 
 CSP = ("default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https://a.ltrbxd.com; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 
 log = logging.getLogger(__name__)
+
+
+def hidden_sources(request: Request) -> frozenset[str]:
+    """The sources this visitor unticked (names, URL-encoded and comma-separated in a cookie)."""
+    raw = request.cookies.get(HIDDEN_COOKIE, "")
+    return frozenset(name for part in raw.split(",")[:200] if (name := unquote(part).strip()))
 
 
 def create_app(db_path: Path | str | None = None, sources_path: Path | None = None,
@@ -82,7 +90,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
-    templates.env.globals.update(admin=admin, Kind=Kind)
+    templates.env.globals.update(admin=admin, Kind=Kind, card_limit=CARD_LIMIT)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -108,6 +116,7 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
             raise HTTPException(404)
 
     def page(request: Request, name: str, status: int = 200, **context: object) -> HTMLResponse:
+        context.setdefault("hidden", hidden_sources(request))
         return templates.TemplateResponse(request, name, context, status_code=status)
 
     def admin_page(request: Request, store: Store, source: str | None = None, partly: bool = False,
@@ -133,9 +142,11 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
-        latest = store.latest_linked(12)
+        hidden = hidden_sources(request)
+        latest = store.latest_linked(12, hidden)
         want_posters(store, [f for _, films, _ in latest for f in films])
-        return page(request, "home.html", latest=latest, source_count=len(load_sources()))
+        return page(request, "home.html", latest=latest,
+                    source_count=sum(s.name not in hidden for s in load_sources()))
 
     @app.get("/member")
     def member_form(u: str = "") -> RedirectResponse:
@@ -151,10 +162,11 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         tab = tab if tab in service.TABS else ""
         pages = max(1, min(pages, 5))
         try:  # a tab's Letterboxd page is read only when the tab is open
-            sections = service.member_report(store, username, tab or "recent", pages, quick)
+            sections = service.member_report(store, username, tab or "recent", pages, quick,
+                                                hidden_sources(request))
             if not tab and not sections[0].entries:  # nothing in the diary: show the films watched
                 tab = "films"
-                sections = service.member_report(store, username, tab, pages, quick)
+                sections = service.member_report(store, username, tab, pages, quick, hidden_sources(request))
         except http.FetchError as e:
             missing = "HTTP 404" in str(e)
             return page(request, "error.html", 404 if missing else 502,
@@ -172,29 +184,43 @@ def create_app(db_path: Path | str | None = None, sources_path: Path | None = No
         if found is None:
             return page(request, "error.html", 404, message="No critique for this film yet.")
         want_posters(store, [found])
-        return page(request, "film.html", e=service.entry(store, found))
+        return page(request, "film.html", e=service.entry(store, found, hidden=hidden_sources(request)))
 
     @app.get("/director/{qid}", response_class=HTMLResponse)
     def director(request: Request, qid: str, store: Store = Depends(get_store)) -> HTMLResponse:
         person = store.person(qid)
         if person is None:
             return page(request, "error.html", 404, message="No critique about this director yet.")
-        films = [service.entry(store, f) for f in store.films_by(qid)]
+        hidden = hidden_sources(request)
+        films = [service.entry(store, f, hidden=hidden) for f in store.films_by(qid)]
         want_posters(store, [e.film for e in films if e.about_film])
-        return page(request, "director.html", person=person, critiques=store.critiques_about_person(qid),
+        return page(request, "director.html", person=person, critiques=store.critiques_about_person(qid, hidden),
                     films=[e for e in films if e.about_film])
 
     @app.get("/search", response_class=HTMLResponse)
     def search(request: Request, q: str = "", store: Store = Depends(get_store)) -> HTMLResponse:
         q = q.strip()[:100]
-        films = [service.entry(store, f) for f in store.search_films(q, SEARCH_LIMIT)] if q else []
-        people = store.search_people(q) if q else []
+        hidden = hidden_sources(request)
+        films = [service.entry(store, f, hidden=hidden) for f in store.search_films(q, SEARCH_LIMIT, hidden)] if q else []
+        people = store.search_people(q, hidden=hidden) if q else []
         want_posters(store, [e.film for e in films])
         return page(request, "search.html", q=q, films=films, people=people, cut=len(films) == SEARCH_LIMIT)
 
     @app.get("/sources", response_class=HTMLResponse)
-    def sources(request: Request, store: Store = Depends(get_store)) -> HTMLResponse:
-        return page(request, "sources.html", sources=load_sources(), counts=store.source_counts())
+    def sources(request: Request, saved: str = "", store: Store = Depends(get_store)) -> HTMLResponse:
+        return page(request, "sources.html", sources=load_sources(), counts=store.source_counts(), saved=bool(saved))
+
+    @app.post("/sources")
+    def choose_sources(show: list[str] = Form([])) -> RedirectResponse:
+        """Keep the unticked sources in a cookie: the ones added later are shown until unticked too."""
+        hidden = sorted({s.name for s in load_sources()} - set(show))
+        response = RedirectResponse("/sources?saved=1", status_code=303)
+        if hidden:
+            response.set_cookie(HIDDEN_COOKIE, ",".join(quote(n, safe="") for n in hidden),
+                                max_age=400 * 24 * 3600, httponly=True, samesite="lax")
+        else:
+            response.delete_cookie(HIDDEN_COOKIE)
+        return response
 
     # curation (admin only)
 

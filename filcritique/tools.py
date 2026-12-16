@@ -178,7 +178,7 @@ def youtube_videos(source: Source, details: bool, known: set[str] = frozenset(),
         import yt_dlp
     except ImportError:
         raise SystemExit("backfilling YouTube needs yt-dlp: pip install yt-dlp")
-    options = {"quiet": True, "no_warnings": True, "extractor_args": {"youtube": {"lang": ["fr"]}}}
+    options = {"quiet": True, "no_warnings": True, "extractor_args": {"youtube": {"lang": [source.lang]}}}
     url = f"https://www.youtube.com/channel/{source.channel_id}/videos"
     with yt_dlp.YoutubeDL({**options, "extract_flat": True}) as ydl:
         listing = ydl.extract_info(url, download=False)

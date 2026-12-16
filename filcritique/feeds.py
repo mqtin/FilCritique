@@ -47,7 +47,7 @@ def load_sources(path: Path) -> list[Source]:
                 compiled = re.compile(rule.pattern)
                 if not {"film", "person", "subject"} & set(compiled.groupindex):
                     raise ValueError(f"rule {rule.pattern!r} has no (?P<film>…), (?P<person>…) or (?P<subject>…) group")
-            for pattern in entry.get("skip", []):
+            for pattern in entry.get("skip", []) + entry.get("only", []):
                 re.compile(pattern)
             fields = tuple(entry.get("fields", ()))
             if set(fields) - set(FIELDS):
@@ -55,8 +55,8 @@ def load_sources(path: Path) -> list[Source]:
             sources.append(Source(
                 name=entry["name"], kind=Kind(entry["kind"]), feed=entry["feed"],
                 format=entry.get("format", "rss"), fields=fields, rules=rules,
-                skip=tuple(entry.get("skip", ())), site=entry.get("site", ""),
-                channel_id=entry.get("channel_id", ""),
+                skip=tuple(entry.get("skip", ())), only=tuple(entry.get("only", ())), site=entry.get("site", ""),
+                channel_id=entry.get("channel_id", ""), lang=entry.get("lang", "fr"),
             ))
         except (KeyError, ValueError, re.error) as e:
             raise ValueError(f"{path}: bad source {entry.get('name', entry)!r}: {e}") from e

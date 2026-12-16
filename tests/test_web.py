@@ -251,3 +251,32 @@ def test_search_puts_word_starts_first(tmp_path: Path) -> None:
         store.link_film(f"https://c/{i}", f"Q{i}", "manual")
     # the title starting with it, then the others: "latalante", the slug, does not count as starting with "la"
     assert [f.title for f in store.search_films("la")] == ["La Balade sauvage", "Clara", "L'Atalante"]
+
+
+def test_unticked_sources_disappear_from_every_page(client: TestClient) -> None:
+    client.post("/admin/fetch")
+    sources = client.get("/sources").text
+    assert sources.count('name="show"') == 2 and sources.count(" checked") == 2
+    client.post("/sources", data={"show": ["Pod"]})  # Tube unticked
+    assert 'value="Tube"' in client.get("/sources").text
+    assert client.get("/sources").text.count(" checked") == 1
+    home = client.get("/").text
+    assert "Why High and Low is a perfect film" not in home and "Ep. 120" in home
+    assert "Why High and Low" not in client.get("/film/Q101").text
+    assert "High and Low" not in client.get("/search?q=high").text
+    assert "Why High and Low" not in client.get("/u/someone?tab=watchlist").text
+    client.post("/sources", data={"show": ["Pod", "Tube"]})  # every source again: no cookie left
+    assert "hidden_sources" not in client.cookies
+    assert "Why High and Low is a perfect film" in client.get("/").text
+
+
+def test_film_card_shows_a_few_critiques_and_the_rest_on_demand(client: TestClient) -> None:
+    for i in range(5):
+        client.post("/admin/add", data={"url": f"https://site/burning-{i}", "source": "Site", "kind": "text",
+                                        "title": f"Burning, take {i}", "date": f"2020-01-0{i + 1}", "film": "Q100"})
+    page = client.get("/search?q=burning").text
+    assert page.count('class="critique"') == 5
+    shown, rest = page.split('<details class="more">')
+    assert shown.count('class="critique"') == 3 and "2 more critiques" in rest
+    assert "Burning, take 4" in shown and "Burning, take 0" in rest  # newest first
+    assert "<details" not in client.get("/film/Q100").text  # a film's own page shows everything

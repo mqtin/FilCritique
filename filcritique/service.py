@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 
 from . import feeds, http, letterboxd, linker, wikidata
@@ -65,10 +65,40 @@ class Entry:
     def has_critiques(self) -> bool:
         return bool(self.about_film or self.about_directors)
 
+    def groups(self, skip_person: str | None = None) -> list[Group]:
+        """The critiques under their headings: about the film, then about each director."""
+        found = [Group(None, self.about_film)] if self.about_film else []
+        return found + [Group(p, cs) for p, cs in self.about_directors if p.qid != skip_person]
 
-def entry(store: Store, film: Film, note: str = "") -> Entry:
-    about_directors = [(p, cs) for p in film.directors if (cs := store.critiques_about_person(p.qid))]
-    return Entry(film, note, store.critiques_about_film(film.id), about_directors)
+    def cut(self, limit: int, skip_person: str | None = None) -> tuple[list[Group], list[Group], int]:
+        """The first ``limit`` critiques, the rest (hidden behind "more" on a card), how many the rest has.
+        A group split in two goes on in the rest without its heading again."""
+        shown: list[Group] = []
+        rest: list[Group] = []
+        left = limit
+        for g in self.groups(skip_person):
+            if left >= len(g.critiques):
+                shown.append(g)
+            elif left > 0:
+                shown.append(Group(g.person, g.critiques[:left]))
+                rest.append(Group(g.person, g.critiques[left:], continued=True))
+            else:
+                rest.append(g)
+            left -= len(g.critiques)
+        return shown, rest, sum(len(g.critiques) for g in rest)
+
+
+@dataclass
+class Group:
+    person: Person | None  # None: about the film itself
+    critiques: list[Critique]
+    continued: bool = False  # the rest of a group whose first critiques are shown above
+
+
+def entry(store: Store, film: Film, note: str = "", hidden: Collection[str] = ()) -> Entry:
+    """A film with its critiques, leaving out the sources in ``hidden`` (the ones a visitor unticked)."""
+    about_directors = [(p, cs) for p in film.directors if (cs := store.critiques_about_person(p.qid, hidden))]
+    return Entry(film, note, store.critiques_about_film(film.id, hidden), about_directors)
 
 
 @dataclass
@@ -146,7 +176,7 @@ def _letterboxd_films(user: str, tab: str, pages: int) -> tuple[RawSections, dic
 
 
 def member_report(store: Store, user: str, tab: str = "recent", pages: int = 1,
-                  query: wikidata.Query = wikidata.sparql) -> list[Section]:
+                  query: wikidata.Query = wikidata.sparql, hidden: Collection[str] = ()) -> list[Section]:
     raw, errors = _letterboxd_films(user, tab, pages)
     all_films = list({f.slug: f for _, entries in raw for f, _ in entries}.values())
     known = {f.slug: f for f in linker.identify_films(store, all_films, query)}
@@ -155,7 +185,7 @@ def member_report(store: Store, user: str, tab: str = "recent", pages: int = 1,
         unique: dict[str, tuple[Film, str]] = {}
         for f, note in entries:  # newest first: a film watched twice keeps its latest watch
             unique.setdefault(f.slug, (known.get(f.slug, f), note))
-        report.append(Section(title, [entry(store, f, note) for f, note in unique.values()], errors.get(title, "")))
+        report.append(Section(title, [entry(store, f, note, hidden) for f, note in unique.values()], errors.get(title, "")))
     return report
 
 

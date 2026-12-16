@@ -61,9 +61,14 @@ def _field_values(critique: Critique, field: str) -> list[str]:
 
 
 def skipped(critique: Critique, source: Source) -> bool:
-    """The source says items like this one are not about cinema (a book review, say)."""
+    """The source says items like this one are not about cinema: they match a ``skip`` pattern
+    (a book review, say), or the source has ``only`` patterns (a magazine's film section) and
+    none matches."""
     text = f"{critique.title}\n{critique.summary}"
-    return any(re.search(p, text) for p in source.skip)
+    if any(re.search(p, text) for p in source.skip):
+        return True
+    with_categories = "\n".join([text, *critique.categories])
+    return bool(source.only) and not any(re.search(p, with_categories, re.MULTILINE) for p in source.only)
 
 
 def claims(critique: Critique, source: Source) -> list[Claim]:

@@ -349,3 +349,51 @@ def test_films_grid_gives_rating_and_like() -> None:
     films = letterboxd.parse_watched(fixture("letterboxd_films.html"))
     assert [(f.slug, rating, liked) for f, rating, liked in films] == [
         ("high-and-low", 4.0, False), ("burning-2018", 5.0, True), ("her", None, True)]
+
+
+def test_entry_cut_keeps_headings_once() -> None:
+    from filcritique.service import Entry
+    lee = Person("Q1", "Lee Chang-dong")
+    cs = [Critique(f"https://x/{i}", "S", Kind.TEXT, str(i)) for i in range(5)]
+    e = Entry(Film("Q100", "Burning", 2018), about_film=cs[:2], about_directors=[(lee, cs[2:])])
+    shown, rest, more = e.cut(3)
+    assert [len(g.critiques) for g in shown] == [2, 1] and more == 2
+    assert rest[0].person == lee and rest[0].continued
+    assert e.cut(3, skip_person="Q1")[1] == [] and e.cut(10)[2] == 0
+
+
+@pytest.mark.parametrize("source, title, expected", [
+    ("Reverse Shot", "Paper Tiger", ["film Paper Tiger"]),
+    ("Reverse Shot", "Los Javis (La Bola Negra)", ["film La Bola Negra (Los Javis)"]),
+    ("Reverse Shot", "James Gray: Twilight Zone", ["director James Gray"]),
+    ("Film at Lincoln Center (The Close-Up)",
+     "James Gray and Jim Jarmusch on Paper Tiger, the Mafia, and Capturing New York City", ["film Paper Tiger"]),
+    ("Film at Lincoln Center (The Close-Up)", "Sofia Coppola on Making Marie Antoinette", ["film Marie Antoinette"]),
+    ("Film at Lincoln Center (The Close-Up)", "#291 - Steve McQueen on Mangrove & Tsai Ming-liang on Days",
+     ["film Mangrove", "film Days"]),
+    ("Film at Lincoln Center (The Close-Up)", "#200 - Steven Yeun ('Burning')", ["film Burning"]),
+    ("Film at Lincoln Center (The Close-Up)", "#217 - Russell Banks & Paul Schrader",
+     ["director Russell Banks", "director Paul Schrader"]),
+    ("Blow Up (Arte)", "Vous avez vu Empire d’Andy Warhol ? - Blow Up - ARTE", ["film Empire (Andy Warhol)"]),
+    ("Blow Up (Arte)", "Vous connaissez Weekend ? - Blow Up - ARTE", ["film Weekend"]),
+    ("Blow Up (Arte)", "Les Génériques de Leos Carax - Blow Up - ARTE", ["director Leos Carax"]),
+    ("Blow Up (Arte)", "C'était quoi William Friedkin ? - Blow Up - ARTE", ["director William Friedkin"]),
+    ("Blow Up (Arte)", '"Blow-up" de Michelangelo Antonioni en 3 minutes - Blow Up - ARTE',
+     ["film Blow-up (Michelangelo Antonioni)"]),
+    ("Blow Up (Arte)", "5 raisons de revoir Le Départ de Skolimowski - Blow Up - ARTE", ["film Le Départ (Skolimowski)"]),
+    ("Blow Up (Arte)", "Les Volcans au cinéma - Blow Up - ARTE", []),
+    ("The House of Tabula (ex-Cinema Cartography)", "Minotaur | DEEP DIVE", ["film Minotaur"]),
+    ("The House of Tabula (ex-Cinema Cartography)", "DEEP DIVE | City of God (Cidade de Deus)", ["film City of God"]),
+    ("The House of Tabula (ex-Cinema Cartography)", "Ranking Every Stanley Kubrick Film", ["director Stanley Kubrick"]),
+    ("Jacobin", "Bong Joon-ho’s Mickey 17 Is a Mess", ["film Mickey 17 (Bong Joon-ho)"]),
+    ("Frustration", "Les braves : la tendresse et la Nation", ["film Les braves"]),
+])
+def test_new_sources_rules(source: str, title: str, expected: list[str]) -> None:
+    assert claims_of(source, title) == expected
+
+
+def test_only_keeps_a_magazines_film_section() -> None:
+    jacobin = SOURCES["Jacobin"]
+    film = Critique("u", "Jacobin", Kind.TEXT, "La Bola Negra Is Oscar Bait", categories=["Culture", "Film and TV"])
+    politics = Critique("v", "Jacobin", Kind.TEXT, "A Socialist Agenda", categories=["Politics"])
+    assert not extract.skipped(film, jacobin) and extract.skipped(politics, jacobin)

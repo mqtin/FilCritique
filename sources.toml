@@ -7,10 +7,13 @@
 #               for sites whose RSS is broken, and it serves the whole archive)
 #   site        the source's home page (shown on /sources)
 #   channel_id  YouTube channel id (UC...), to backfill every video, not just the 15 in the feed
+#   lang        YouTube: the channel's language (default fr); YouTube machine-translates titles into any other
 #   fields      metadata kept: title, description, categories. Default: all three for podcasts
 #               and videos (the episode notes are the publisher's metadata), title and
 #               categories for texts (a text's feed description is the start of the article).
 #   skip        regular expressions over title + description: items that are not about cinema
+#   only        regular expressions over title + description + categories: when given, items matching
+#               none are ignored (a general magazine's film section: only = ['^Film and TV$'])
 #
 #   [[source.rule]]  how the metadata names what the critique is about: a regular expression
 #       field   title, description or categories
@@ -116,3 +119,170 @@ pattern = '''(?:cinéma|films?|œuvre|oeuvre)\s+(?:de\s+|d['’])(?P<person>[A-Z
 [[source.rule]]
 field = "title"
 pattern = '''^(?P<person>[A-ZÀ-Þ][\w.'’-]+(?:\s+[A-ZÀ-Þ][\w.'’-]+){1,3})\s*:'''
+
+[[source]]
+name = "Frustration"
+kind = "text"
+feed = "https://frustrationmagazine.fr/feed.xml"
+site = "https://frustrationmagazine.fr"
+# a political magazine: only its "On a vu, lu, joué" section (films, books, games), not the videos it relays
+only = ['^On a vu, lu, joué$']
+skip = ['\s-\s*(?i:blast|limit)\s*$']
+# "Les braves : la tendresse et la Nation", "Jupiter : le ciné de guerre froide et …"
+[[source.rule]]
+field = "title"
+pattern = '''^[«"“]?\s*(?P<film>[^:«»"“”]{1,80}?)\s*[»"”]?\s*:'''
+
+[[source]]
+name = "Jacobin"
+kind = "text"
+feed = "https://jacobin.com/feed"
+site = "https://jacobin.com/category/culture/film-and-tv"
+only = ['^Film and TV$']
+# "Bong Joon-ho’s Mickey 17 Is a …"
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<director>[A-Z][\w.-]+(?:\s+[A-Z][\w.-]+){0,2})[’']s\s+(?P<film>[A-Z0-9][^,:?]+?)\s+(?:Is|Was|Isn’t|Wasn’t|Are|Gets|Makes|Shows)\b'''
+# "La Bola Negra Is Oscar Bait You’ll Actually Enjoy", "Tatsuya Nakadai Was the Conscience of …": a film or a person
+[[source.rule]]
+field = "title"
+pattern = '''^(?![A-Z][\w.-]+(?:\s+[A-Z][\w.-]+){0,2}[’']s\s)(?P<subject>[A-Z0-9][^\s:,?]*(?:\s+(?!(?:Is|Was|Isn’t|Wasn’t|Are|Were)\b)[^\s:,?]+){0,5}?)\s+(?:Is|Was|Isn’t|Wasn’t|Are|Were)\b'''
+# "Review: Film", "“Film” and …"
+[[source.rule]]
+field = "title"
+pattern = '''[“"](?P<film>[^”"]{2,80})[”"]'''
+
+[[source]]
+name = "Reverse Shot"
+kind = "text"
+feed = "https://reverseshot.org/archive/entry/rss"
+site = "https://reverseshot.org"
+# reviews and symposium pieces are titled by the film; features are lists, left out
+only = ['^(?:review|symposium|interview)$']
+# "Los Javis (La Bola Negra)": an interview, the directors then the film
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<director>[^()]+?)\s*\((?P<film>[^)]+)\)\s*$'''
+# "James Gray: Twilight Zone": a symposium essay on a director
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<person>[A-ZÀ-Þ][\w.'’-]+(?:\s+[A-ZÀ-Þ][\w.'’-]+){1,3}):\s'''
+# "Paper Tiger", "The Friend’s House Is Here": the film
+[[source.rule]]
+field = "title"
+pattern = '''^(?![A-ZÀ-Þ][\w.'’-]+(?:\s+[A-ZÀ-Þ][\w.'’-]+){1,3}:\s)(?P<film>[^()]{1,100}?)\s*$'''
+
+[[source]]
+name = "Film at Lincoln Center (The Close-Up)"
+kind = "podcast"
+feed = "https://feeds.soundcloud.com/users/soundcloud:users:4625778/sounds.rss"
+site = "https://www.filmlinc.org/podcast/"
+# "James Gray and Jim Jarmusch on Paper Tiger, the Mafia, and …", "Sofia Coppola on Making Marie Antoinette"
+# (the people named first are often actors: no director group)
+[[source.rule]]
+field = "title"
+pattern = '''\son\s+(?:Making\s+)?(?P<film>[A-Z0-9À-Þ][^,&:]{0,79}?)\s*(?=,|&|$)'''
+# "#250 - NYFF57 Day 5: Portrait of a Lady on Fire", "#257 - NYFF57 Day 12: The Booksellers"
+[[source.rule]]
+field = "title"
+pattern = '''^#\d+\s*-\s*NYFF\d+ Day \d+:\s*(?P<film>[A-Z0-9][^:]+?)\s*$'''
+# older episodes: "#220 - Chinonye Chukwu (Clemency)", "#200 - Steven Yeun ('Burning')", "#203 - 'The Favourite'"
+[[source.rule]]
+field = "title"
+pattern = '''^#\d+\s*-.*?(?:\(\s*['‘’]?|['‘’])(?P<film>[^()'‘’]{2,80}?)['‘’]?\s*(?:\)|['‘’]|$)'''
+# "#212 - Jia Zhangke", "#217 - Russell Banks & Paul Schrader" (only directors are found on Wikidata)
+[[source.rule]]
+field = "title"
+pattern = '''^#\d+\s*-\s*(?P<person>[A-ZÀ-Þ][\w.À-ÿ-]+(?:\s+(?:&\s+|and\s+)?[A-ZÀ-Þ][\w.À-ÿ-]+){1,5})\s*$'''
+
+[[source]]
+name = "Blow Up (Arte)"
+kind = "video"
+feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCfE1oQ47oqyJNzM-nFy_gjA"
+site = "https://www.youtube.com/channel/UCfE1oQ47oqyJNzM-nFy_gjA"
+channel_id = "UCfE1oQ47oqyJNzM-nFy_gjA"
+fields = ["title"]
+# "Vous connaissez "Psyco Terror" ?", "Vous connaissez Weekend ?", "… la version croate du "Troisième Homme" ?",
+# "Vous connaissez The Secret Life of Plants, musique de Stevie Wonder ?"
+[[source.rule]]
+field = "title"
+pattern = '''^Vous connaissez\s+(?:la version .*? du\s+)?[«"“]?\s*(?P<film>[^»"”?,]+?)\s*[»"”]?\s*(?:,|\?)'''
+# "Vous avez vu Empire d’Andy Warhol ?", "Vous avez vu le King Lear de Godard ?", "Vous avez vu "Behind the Green Door" ?"
+[[source.rule]]
+field = "title"
+pattern = '''^Vous avez vu\s+(?:le\s+|la\s+|les\s+)?[«"“]?(?P<film>[^»"”?]+?)[»"”]?\s+(?:de\s+|d['’])(?P<director>[^?]+?)\s*\?'''
+[[source.rule]]
+field = "title"
+pattern = '''^Vous avez vu\s+[«"“](?P<film>[^»"”]+?)[»"”]\s*\?'''
+# "5 raisons de revoir Le Départ de Skolimowski", "5 raisons de revoir "Birth""
+[[source.rule]]
+field = "title"
+pattern = '''^\d+ raisons de revoir\s+[«"“]?(?P<film>[^»"”]+?)[»"”]?(?:\s+(?:de\s+|d['’])(?P<director>[A-ZÀ-Þ][^-–]+?))?\s*[-–]\s*Blow'''
+# ""Blow-up" de Michelangelo Antonioni en 3 minutes"
+[[source.rule]]
+field = "title"
+pattern = '''^[«"“](?P<film>[^»"”]+)[»"”]\s+(?:de\s+|d['’])(?P<director>.+?)\s+en\s+\d+\s+minutes'''
+# "Les Frères Coen en 15 minutes", "Belle de jour en 6 minutes": a director or a film
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<subject>[^-–«"“]+?)\s+en\s+\d+\s+minutes'''
+# "Denis Villeneuve par Laetitia Masson", "After hours par Dominique Gonzalez-Foerster": a director or a film
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<subject>[A-ZÀ-Þ][^-–:?"«]+?)\s+par\s+[A-ZÀ-Þ][^-–]+?\s*[-–]\s*Blow'''
+# "James Gray en images", "Sofia Coppola en musiques"
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<person>[A-ZÀ-Þ][^-–:?"«]+?)\s+en (?:images|musiques)\s*[-–]\s*Blow'''
+# "Hommage à Claire Denis"; "C'est quoi Clint Eastwood ?", "C'était quoi William Friedkin ?" (actors too: only
+# directors are found on Wikidata); "A quoi rêvent les personnages de Brian De Palma ?"; "Top 5 Musical John Carpenter"
+[[source.rule]]
+field = "title"
+pattern = '''^(?:Hommage à|C['’](?:est|était) quoi|A quoi rêvent les personnages de|Top 5(?: Musical)?)\s+(?P<person>[^-–?]+?)\s*[?]?\s*[-–]\s*Blow'''
+# "Les Génériques de Leos Carax", "Les B.O. de Jacques Rozier", "Les B.O. d'Angelo Badalamenti"
+[[source.rule]]
+field = "title"
+pattern = '''^Les (?:[Gg]énériques|B\.O\.)\s+(?:de\s+|d['’])(?P<person>[^-–]+?)(?:\s+par\s+[^-–]+?)?\s*[-–]\s*Blow'''
+# "Quand le cinéma cite Shining", "… cite Brian De Palma", "Face à l’Histoire : Federico Fellini": a film or a director
+[[source.rule]]
+field = "title"
+pattern = '''^(?:Quand le cinéma cite|Face à l['’]Histoire\s*:)\s+(?P<subject>[^-–]+?)\s*[-–]\s*Blow'''
+# "Les 50 ans de 2001 l'Odyssée de l'espace", "La Fièvre du samedi soir a 40 ans"
+[[source.rule]]
+field = "title"
+pattern = '''^Les \d+ ans de\s+(?P<film>[^-–]+?)\s*[-–]\s*Blow'''
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<film>[A-ZÀ-Þ][^-–]+?)\s+a\s+\d+\s+ans\s*[-–]\s*Blow'''
+
+[[source]]
+name = "The House of Tabula (ex-Cinema Cartography)"
+kind = "video"
+feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCL5kBJmBUVFLYBDiSiK1VDw"
+site = "https://www.youtube.com/channel/UCL5kBJmBUVFLYBDiSiK1VDw"
+channel_id = "UCL5kBJmBUVFLYBDiSiK1VDw"
+lang = "en"
+fields = ["title"]
+skip = ['\bAnalysis$', '(?i)\bgames?\b', '(?i)paintings?\b', '(?i)\bmanga\b']
+# "Minotaur | DEEP DIVE", "Ran - DEEP DIVE", "DEEP DIVE | City of God (Cidade de Deus)"
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<film>[^|]+?)\s*[|–-]\s*DEEP DIVE\s*$'''
+[[source.rule]]
+field = "title"
+pattern = '''^DEEP DIVE\s*\|\s*(?P<film>[^()]+?)\s*(?:\(|$)'''
+# "Robert Bresson - Cinema Perfected", "La Haine - …", "The Social Network - Designing Dialogue": a director or a film
+[[source.rule]]
+field = "title"
+pattern = '''^(?!.*DEEP DIVE)(?P<subject>[A-ZÀ-Þ][\w.'’-]*(?:\s+[A-ZÀ-Þ][\w.'’-]*){0,3})\s+[-–]\s'''
+# "Yi Yi: A Retrospective", "Napoleon - Cinema's Forgotten Masterpiece" is a film too: tried by the rule above as a person
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<film>[^:]+?):\s*A Retrospective'''
+# "Ranking Every Stanley Kubrick Film", "Christopher Nolan's Odyssey Is …"
+[[source.rule]]
+field = "title"
+pattern = '''^Ranking Every\s+(?P<person>.+?)\s+Film'''
+[[source.rule]]
+field = "title"
+pattern = '''^(?P<director>[A-ZÀ-Þ][\w.-]+(?:\s+[A-ZÀ-Þ][\w.-]+){1,2})['’]s\s+(?P<film>[A-Z][^\s]+(?:\s+[A-Z][^\s]+){0,3}?)\s+(?:Is|Was)\b'''

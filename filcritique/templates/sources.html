@@ -7,18 +7,25 @@
   <p class="lead">The critics Fil Critique reads. New items are picked up every few hours, and linked to films and
     directors from what the source says about them (title, episode notes, categories), never from the critique itself.</p>
   {% if sources %}
-  <div class="stack">
-    {% for s in sources %}
-    {% set c = counts.get(s.name, {"count": 0, "linked": 0, "latest": ""}) %}
-    <article class="card source">
-      {{ marker(s.kind, 26) }}
-      <div>
-        <h3>{% if s.site %}<a href="{{ s.site }}" rel="noopener">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}</h3>
-        <p class="meta">{{ kind_label(s.kind) }} · {{ c.count }} critique{{ "s" if c.count != 1 }}, {{ c.linked }} linked{% if c.latest %} · latest {{ c.latest }}{% endif %}</p>
-      </div>
-    </article>
-    {% endfor %}
-  </div>
+  <form method="post" action="/sources">
+    <p class="note">Untick the critics you do not want to see: their critiques disappear from every page, on this browser.</p>
+    <div class="stack">
+      {% for s in sources %}
+      {% set c = counts.get(s.name, {"count": 0, "linked": 0, "latest": ""}) %}
+      <article class="card source">
+        <input class="source-check" type="checkbox" name="show" value="{{ s.name }}" id="src-{{ loop.index }}"
+               aria-label="Show {{ s.name }}"{% if s.name not in hidden %} checked{% endif %}>
+        {{ marker(s.kind, 26) }}
+        <div>
+          <h3><label for="src-{{ loop.index }}">{{ s.name }}</label>{% if s.site %} <a class="site" href="{{ s.site }}" rel="noopener">site</a>{% endif %}</h3>
+          <p class="meta">{{ kind_label(s.kind) }} · {{ c.count }} critique{{ "s" if c.count != 1 }}, {{ c.linked }} linked{% if c.latest %} · latest {{ c.latest }}{% endif %}</p>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    <p class="save-row"><button class="btn" type="submit">Save my sources</button>
+      {% if saved %}<span class="note" role="status">Saved.{% if hidden %} {{ hidden|length }} hidden.{% endif %}</span>{% endif %}</p>
+  </form>
   {% else %}
   <p class="empty">No source yet. Add some to <code>sources.toml</code>.</p>
   {% endif %}

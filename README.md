@@ -26,8 +26,11 @@ each source (below), or wait for the 6-hourly refresh (latest items only).
 | `/film/<id>` | A film (Wikidata id, or `lb:<letterboxd slug>`) |
 | `/director/<Wikidata id>` | Critiques about a director, and their films that have critiques |
 | `/search?q=` | Films and directors that have critiques, by title (or Letterboxd slug) or name; accents and case aside. The box is in every page's header |
-| `/sources` | The critics read, with counts |
+| `/sources` | The critics read, with counts. A visitor can untick some: their critiques then disappear from every page (a cookie, `hidden_sources`, lists the unticked ones, so a new source shows until unticked) |
 | `/admin` | Curation, only when `FILCRITIQUE_ADMIN=1` (see below) |
+
+A film card shows its 3 newest critiques (`CARD_LIMIT` in `web.py`) and the rest behind "N more critiques"
+(a `<details>`, no JavaScript); a film's own page shows them all.
 
 ## How critiques are linked: metadata only
 
@@ -44,7 +47,8 @@ metadata ──rules (sources.toml)──▶ claims ──Wikidata──▶ link
    `« Film » de Réalisateur : …`; La Gêne occasionnée's notes say `du film "X" de Y.`;
    Microciné's titles are `Réalisateur feat. Invité` or `Film (Réalisateur)`. A source
    without rules gets generic ones (`extract.py`). Items matching a source's `skip`
-   patterns (book reviews) are ignored.
+   patterns (book reviews) are ignored, and so, for a general magazine with `only` patterns
+   (Jacobin: `^Film and TV$` over its categories), are the items matching none.
 2. **Wikidata** (`wikidata.py`, SPARQL, no key) turns claims into films and people:
    exact titles first (several spellings: case, apostrophes, `À`/`A`, ` : `), then
    Wikidata's fuzzy search. `resolve.py` decides: the named director must match; else
@@ -113,4 +117,7 @@ database in `/data`, a volume). Set `FILCRITIQUE_ADMIN=1` only behind an access 
   API key. With one, it would be the next resolver after Wikidata.
 - **Letterboxd's HTML pages** (watchlist; favourites, left out for that reason) are often refused (403); the RSS
   feed works. A Letterboxd data export (ZIP of CSVs) would be a reliable alternative.
-- YouTube feeds hold only the latest 15 videos: run `backfill` once per channel.
+- YouTube feeds hold only the latest 15 videos: run `backfill` once per channel. YouTube machine-translates
+  titles into the language asked for: set `lang` on a channel that is not French.
+- Reverse Shot, Jacobin and Frustration offer no archive (an RSS feed of the latest ~20 items, no WordPress
+  API): they fill up from the day they were added.
