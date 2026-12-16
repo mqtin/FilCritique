@@ -78,6 +78,7 @@ form.inline { margin-top: 6px; }
 .source { display: grid; grid-template-columns: 22px 30px 1fr; gap: 16px; align-items: center; }
 .source-check { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); cursor: pointer; }
 .source label { cursor: pointer; }
+.flag { vertical-align: -1px; margin-left: 2px; }
 .source .site { font-size: 14px; font-weight: 500; color: var(--muted); }
 .source:has(.source-check:not(:checked)) { opacity: .55; box-shadow: none; }
 .save-row { display: flex; align-items: center; gap: 16px; margin-top: 22px; }

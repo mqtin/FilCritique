@@ -83,7 +83,7 @@ class Source:
     only: tuple[str, ...] = ()  # patterns (title + description + categories): when given, the rest is ignored
     site: str = ""
     channel_id: str = ""  # YouTube, for backfilling the whole channel
-    lang: str = "fr"  # YouTube: the language its titles are read in (it machine-translates the others)
+    lang: str = "fr"  # fr or en: the flag shown, and for YouTube the language its titles are read in
 
     @property
     def kept_fields(self) -> tuple[str, ...]:

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import marker, kind_label %}
+{% from "macros.html" import marker, kind_label, flag %}
 {% block title %}Sources · Fil Critique{% endblock %}
 {% block main %}
 <section>
@@ -17,7 +17,7 @@
                aria-label="Show {{ s.name }}"{% if s.name not in hidden %} checked{% endif %}>
         {{ marker(s.kind, 26) }}
         <div>
-          <h3><label for="src-{{ loop.index }}">{{ s.name }}</label>{% if s.site %} <a class="site" href="{{ s.site }}" rel="noopener">site</a>{% endif %}</h3>
+          <h3><label for="src-{{ loop.index }}">{{ s.name }}</label> {{ flag(s.lang) }}{% if s.site %} <a class="site" href="{{ s.site }}" rel="noopener">{{ "YouTube" if "youtube.com" in s.site else "site" }}</a>{% endif %}</h3>
           <p class="meta">{{ kind_label(s.kind) }} · {{ c.count }} critique{{ "s" if c.count != 1 }}, {{ c.linked }} linked{% if c.latest %} · latest {{ c.latest }}{% endif %}</p>
         </div>
       </article>

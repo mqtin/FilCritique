@@ -280,3 +280,8 @@ def test_film_card_shows_a_few_critiques_and_the_rest_on_demand(client: TestClie
     assert shown.count('class="critique"') == 3 and "2 more critiques" in rest
     assert "Burning, take 4" in shown and "Burning, take 0" in rest  # newest first
     assert "<details" not in client.get("/film/Q100").text  # a film's own page shows everything
+
+
+def test_sources_show_a_flag_and_name_youtube(client: TestClient, tmp_path: Path) -> None:
+    page = client.get("/sources").text
+    assert page.count('class="flag"') == 2 and 'aria-label="Français"' in page
