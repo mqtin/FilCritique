@@ -1,0 +1,5 @@
+# Exact versions: upgrading is a choice. The server installs requirements.lock, made from this file (see its header).
+dbt-core==1.12.8
+dbt-duckdb==1.12.0
+duckdb==2.0.1
+streamlit==1.68.0

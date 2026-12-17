@@ -1,0 +1,8 @@
+snapshots:
+  - name: links_history
+    relation: ref('stg_links')
+    config:
+      unique_key: [critique_url, target_type, target_id]
+      strategy: check
+      check_cols: [method]
+      hard_deletes: invalidate

@@ -1,0 +1,8 @@
+.venv
+.user.yml
+*.db
+*.db.partial
+*.duckdb
+*.duckdb.wal
+target
+logs

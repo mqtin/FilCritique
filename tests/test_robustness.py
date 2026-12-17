@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from fakewikidata import fake
-from filcritique import feeds, http, linker, posters, service, wikidata
+from filcritique import feeds, http, linker, posters, service, tools, wikidata
 from filcritique.db import Store
 from filcritique.models import Critique, Film, Kind, Source
 
@@ -178,3 +178,32 @@ def test_sources_file_is_read_again_when_it_changes(tmp_path: Path) -> None:
     os.utime(path, (1, 1))  # a different modification time, however fast the test runs
     page = client.get("/sources").text
     assert "Two" in page and "One" not in page
+
+
+@pytest.mark.parametrize(("feed_fails", "wikidata_fails", "status"), [
+    (False, False, 0), (True, False, tools.INCOMPLETE), (False, True, tools.INCOMPLETE)])
+def test_fetch_tells_the_scheduler_what_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, feed_fails: bool,
+                                               wikidata_fails: bool, status: int) -> None:
+    """Its exit status is all cron sees. What could be read is saved either way."""
+    (tmp_path / "s.toml").write_text(
+        '[[source]]\nname = "A"\nkind = "text"\nfeed = "https://a"\n'
+        '[[source]]\nname = "B"\nkind = "text"\nfeed = "https://b"\n', encoding="utf-8")
+
+    def fetch(source: Source, fetch: object = None) -> list[Critique]:
+        if feed_fails and source.name == "A":
+            raise http.FetchError("https://a: HTTP 503", 503)
+        return [Critique(f"https://{source.name}/1", source.name, Kind.TEXT, "« Un film » de Jean Dupont")]
+
+    def query(q: str) -> list[dict[str, str]]:
+        if wikidata_fails:
+            raise wikidata.WikidataError("down")
+        return []
+
+    monkeypatch.setattr(feeds, "fetch_source", fetch)
+    refresh = service.refresh
+    monkeypatch.setattr(service, "refresh", lambda store, sources: refresh(store, sources, query))
+    db = tmp_path / "t.db"
+    assert tools.main(["--db", str(db), "--sources", str(tmp_path / "s.toml"), "fetch"]) == status
+    store = Store(db)
+    assert len(store.critiques()) == (1 if feed_fails else 2)
+    store.close()

@@ -77,7 +77,7 @@ wrong link for good.
 | `find "<podcast name / YouTube address / site>"` | Find a new source's feed (Apple Podcasts directory, YouTube channel id, RSS links, WordPress API) |
 | `try "<source>" [--resolve] [--archive] [--only-missing]` | Write or fix a source's rules: shows what they extract and what Wikidata makes of it. Saves nothing |
 | `backfill "<source>" [--details]` | Store a source's whole archive: WordPress, every YouTube video (yt-dlp; `--details` adds dates and descriptions, slow) |
-| `fetch` | What the site does every 6 hours |
+| `fetch` | What the site does every 6 hours. Exits with 3 when a source or Wikidata failed (the rest is saved), for a scheduler to notice |
 | `relink [--source X] [--fresh]` | Extract and look up everything again, after changing rules |
 | `stats [-v]` | Per source: how many critiques are linked; what waits and why |
 | `posters` | Read every missing poster from Letterboxd (a page a second). The site also does it in the background for the films its pages show |
@@ -109,6 +109,23 @@ database in `/data`, a volume). Set `FILCRITIQUE_ADMIN=1` only behind an access 
 .venv/Scripts/python -m pytest        # offline: Wikidata is faked (tests/fakewikidata.py)
 .venv/Scripts/python -m mypy filcritique tests
 ```
+
+## Analytics
+
+`analytics/` is a separate dbt project (DuckDB) and Streamlit dashboard on the quality of the links: link rate per
+source, why critiques wait, and how that changes over time. It reads a copy of the database; the site does not use it.
+
+```sh
+cd analytics
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python copy_db.py                      # ../data/filcritique.db -> app.db
+.venv/Scripts/dbt build --profiles-dir .             # app.db -> analytics.duckdb
+.venv/Scripts/python -m streamlit run dashboard.py
+```
+
+`analytics.duckdb` holds history that cannot be rebuilt (`source_quality_history`, `links_history`). `ANALYTICS_DATA`
+is the folder of both databases (default: `analytics/`). `analytics/Dockerfile` is one image for dbt and the dashboard.
 
 ## Known limits, next steps
 

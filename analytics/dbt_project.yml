@@ -1,0 +1,7 @@
+name: filcritique
+version: "1.0"
+profile: filcritique
+models:
+  filcritique:
+    staging: {+materialized: view}
+    marts: {+materialized: table}

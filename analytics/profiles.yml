@@ -1,0 +1,11 @@
+filcritique:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('ANALYTICS_DATA', '.') }}/analytics.duckdb"
+      attach:
+        - path: "{{ env_var('ANALYTICS_DATA', '.') }}/app.db"
+          type: sqlite
+          alias: app
+          read_only: true

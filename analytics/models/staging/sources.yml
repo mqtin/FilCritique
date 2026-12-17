@@ -1,0 +1,14 @@
+version: 2
+sources:
+  - name: app
+    database: app
+    schema: main
+    tables:
+      - name: critiques
+      - name: films
+      - name: people
+      - name: film_links
+      - name: person_links
+      - name: claim_cache
+      - name: copy_info
+        description: Written by copy_db.py, not by the app. One row, when the copy was made.

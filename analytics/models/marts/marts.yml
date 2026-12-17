@@ -1,0 +1,28 @@
+version: 2
+models:
+  - name: critique_status
+    description: One row per active critique, with why it is or isn't linked.
+    columns:
+      - name: critique_url
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['linked', 'not placed by Wikidata', 'no rule matched']
+      - name: published_on
+        data_tests:
+          - not_null:
+              config: {severity: warn}
+  - name: source_quality
+    description: Coverage and completeness per source.
+    columns:
+      - name: source_name
+        data_tests: [unique, not_null]
+  - name: source_quality_history
+    description: One row per source per day observed, to follow unlinked critiques over time.
+    columns:
+      - name: observed_on
+        data_tests: [not_null]
+      - name: source_name
+        data_tests: [not_null]

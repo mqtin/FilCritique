@@ -1,0 +1,5 @@
+[server]
+address = "localhost"  # this computer only, not the network
+
+[browser]
+gatherUsageStats = false

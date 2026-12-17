@@ -4,7 +4,8 @@
     try       show what the rules extract from a source's latest items, and (--resolve) what
               Wikidata makes of it, without saving anything: to write or fix a source's rules
     backfill  store a source's whole archive (WordPress archive, every YouTube video)
-    fetch     what the site does every 6 hours: read every source, link what is new
+    fetch     what the site does every 6 hours: read every source, link what is new. Exit status 3 when
+              a source or Wikidata failed (the rest is saved)
     relink    extract and look up again every critique (after changing rules); --retry-missing
               asks Wikidata again about what it could not place, --fresh about everything
     stats     per source: critiques, linked, waiting; the claims Wikidata could not place
@@ -257,6 +258,8 @@ def _print_link_report(report: linker.LinkReport) -> None:
 
 # fetch, relink, stats
 
+INCOMPLETE = 3  # fetch's exit status when a source or Wikidata failed (1 and 2 are Python's: a crash, bad arguments)
+
 def cmd_fetch(args: argparse.Namespace) -> int:
     store = Store(args.db)
     try:
@@ -264,9 +267,9 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     finally:
         store.close()
     for r in result.feeds:
-        print(f"{r.source}: " + (r.error or f"{r.items} items, {r.new} new"))
+        print(f"{r.source}: " + (f"FAILED: {r.error}" if r.error else f"{r.items} items, {r.new} new"))
     _print_link_report(result.links)
-    return 0
+    return INCOMPLETE if result.links.error or any(r.error for r in result.feeds) else 0
 
 
 def cmd_relink(args: argparse.Namespace) -> int:
