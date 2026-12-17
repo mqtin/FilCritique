@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/app \
 WORKDIR /app
 COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
-RUN useradd --uid 1000 --create-home --home-dir /home/app app
+RUN useradd --uid 1000 --create-home --home-dir /home/app app && chown 1000:1000 /home/app
 USER 1000:1000
 # DuckDB downloads its SQLite reader on first use: do it now, the job has no network.
 RUN python -c "import duckdb; duckdb.connect().execute('INSTALL sqlite; LOAD sqlite')"
